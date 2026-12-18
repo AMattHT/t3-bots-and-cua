@@ -1,0 +1,57 @@
+{
+  "name": "@t3tools/t3-cua",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./controller": {
+      "types": "./src/controller.ts",
+      "import": "./src/controller.ts"
+    },
+    "./demoAdapter": {
+      "types": "./src/demoAdapter.ts",
+      "import": "./src/demoAdapter.ts"
+    },
+    "./safety": {
+      "types": "./src/safety.ts",
+      "import": "./src/safety.ts"
+    },
+    "./backend": {
+      "types": "./src/backend.ts",
+      "import": "./src/backend.ts"
+    },
+    "./backends/windows": {
+      "types": "./src/backends/windows.ts",
+      "import": "./src/backends/windows.ts"
+    },
+    "./backends/macos": {
+      "types": "./src/backends/macos.ts",
+      "import": "./src/backends/macos.ts"
+    },
+    "./backends/linux": {
+      "types": "./src/backends/linux.ts",
+      "import": "./src/backends/linux.ts"
+    },
+    "./index": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    },
+    "./modelRecommendations": {
+      "types": "./src/modelRecommendations.ts",
+      "import": "./src/modelRecommendations.ts"
+    }
+  },
+  "scripts": {
+    "test": "vp test run --config ../../vite.config.ts --dir ."
+  },
+  "dependencies": {
+    "@t3tools/shared": "workspace:*",
+    "@t3tools/t3bot-contracts": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "catalog:",
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

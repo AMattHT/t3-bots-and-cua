@@ -1,0 +1,39 @@
+{
+  "name": "@t3tools/t3bot-contracts",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./endpoint": {
+      "types": "./src/endpoint.ts",
+      "import": "./src/endpoint.ts"
+    },
+    "./cua": {
+      "types": "./src/cua.ts",
+      "import": "./src/cua.ts"
+    },
+    "./bot": {
+      "types": "./src/bot.ts",
+      "import": "./src/bot.ts"
+    },
+    "./rpc": {
+      "types": "./src/rpc.ts",
+      "import": "./src/rpc.ts"
+    },
+    "./index": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "test": "vp test run --config ../../vite.config.ts --dir ."
+  },
+  "dependencies": {
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "catalog:",
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

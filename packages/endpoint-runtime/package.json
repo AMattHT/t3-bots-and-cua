@@ -1,0 +1,42 @@
+{
+  "name": "@t3tools/endpoint-runtime",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./policy": {
+      "types": "./src/policy.ts",
+      "import": "./src/policy.ts"
+    },
+    "./outputBuffer": {
+      "types": "./src/outputBuffer.ts",
+      "import": "./src/outputBuffer.ts"
+    },
+    "./EndpointRuntime": {
+      "types": "./src/EndpointRuntime.ts",
+      "import": "./src/EndpointRuntime.ts"
+    },
+    "./drivers": {
+      "types": "./src/drivers.ts",
+      "import": "./src/drivers.ts"
+    },
+    "./index": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "test": "vp test run --config ../../vite.config.ts --dir ."
+  },
+  "dependencies": {
+    "@t3tools/shared": "workspace:*",
+    "@t3tools/t3-cua": "workspace:*",
+    "@t3tools/t3bot-contracts": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "catalog:",
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

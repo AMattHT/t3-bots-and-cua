@@ -9,6 +9,9 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 const tests = [
+  "packages/t3bot-contracts/src/contracts.test.ts",
+  "packages/t3-cua/src/t3cua.test.ts",
+  "packages/endpoint-runtime/src/endpointRuntime.test.ts",
   "packages/shared/src/forkIdentity.test.ts",
   "packages/shared/src/cliRelease.test.ts",
   "apps/desktop/src/app/DesktopStartupRecovery.test.ts",
@@ -21,6 +24,9 @@ const tests = [
 ];
 
 const paths = [
+  "packages/t3bot-contracts/",
+  "packages/t3-cua/",
+  "packages/endpoint-runtime/",
   "packages/shared/src/forkIdentity.ts",
   "packages/shared/src/forkIdentity.test.ts",
   "packages/shared/src/cliRelease.ts",
