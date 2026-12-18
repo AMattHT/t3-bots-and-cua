@@ -12,6 +12,7 @@ import type {
 } from "@t3tools/t3bot-contracts/index";
 import { T, useGT } from "gt-react";
 import {
+  MicIcon,
   MonitorIcon,
   SquareIcon,
   EyeIcon,
@@ -20,12 +21,13 @@ import {
   PauseIcon,
   ZapIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Badge } from "../components/ui/badge";
 import { Dialog, DialogPopup, DialogTitle } from "../components/ui/dialog";
 import { Terminal } from "./Terminal";
 import { Button } from "../components/ui/button";
 import { randomUUID } from "../lib/utils";
+import { useEnvironmentSpeechInput } from "../speech/useEnvironmentSpeechInput";
 import { useEnvironmentQuery } from "../state/query";
 import { StatusLabel, Choice, ErrorText, Field, Section } from "./Controls";
 import { resolveCuaExecutionTarget } from "./environments";
@@ -116,7 +118,7 @@ type Props = {
   bot: T3Bot;
   endpoint: Endpoint;
   desktop: ReturnType<typeof useComputer>;
-  initial: { panel?: "control" | "terminal"; goal?: string };
+  initial: { panel?: "control" | "terminal"; goal?: string; autoStart?: boolean };
   overrideEnvironmentId?: EnvironmentId | undefined;
   onSelectEnvironment?: (environmentId: EnvironmentId | undefined) => void;
   close: () => void;
@@ -159,6 +161,31 @@ export function ScreenDeck({
   const [policy, setPolicy] = useState(bot.cuaSafetyPolicy);
   const [goal, setGoal] = useState(initial.goal ?? "");
   const [plans, setSteps] = useState<readonly { key: string; step: CuaPlanStep }[]>([]);
+  const autoStartedRef = useRef(false);
+  const goalRef = useRef(goal);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps latest goal readable by speech hook callback without re-registering recording session.
+  useEffect(() => {
+    goalRef.current = goal;
+  });
+  const speech = useEnvironmentSpeechInput({
+    environmentId: catalogEnvironmentId,
+    ownerKey: JSON.stringify(["t3bot-cua", bot.id, endpointId]),
+    offerSetup: false,
+    readDraft: () => ({
+      text: goalRef.current,
+      selection: { start: goalRef.current.length, end: goalRef.current.length },
+    }),
+    commitDraft: (next) => {
+      setGoal(next);
+    },
+  });
+  const recording = speech.state.phase === "recording" || speech.state.phase === "preparing";
+  const transcribing =
+    speech.state.phase === "transcribing" || speech.state.phase === "post-processing";
+  function toggleVoice() {
+    if (recording) void speech.stop();
+    else void speech.start();
+  }
   const owner = { endpointId, ...(targetBotId ? { botId: targetBotId } : {}) };
   function stepDone(step: CuaStepEvent) {
     if (step.outcome === "pending" || !state) status.refresh();
@@ -211,13 +238,57 @@ export function ScreenDeck({
   };
   function started(result: CuaSession) {
     changed(result);
-    setBackend("demo");
+    setBackend("live");
     setPolicy(bot.cuaSafetyPolicy);
     setPanel("control");
     setSteps([]);
     setGoal("");
     desktop.opened({ id: result.id, demo: input.demo });
   }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- one-click live CUA starts and captures an initial desktop frame on open.
+  useEffect(() => {
+    if (
+      !initial.autoStart ||
+      autoStartedRef.current ||
+      active ||
+      busy ||
+      !sessions.isSuccess ||
+      !canOperate ||
+      !bot.enabled ||
+      !bot.capabilities.cua
+    ) {
+      return;
+    }
+    autoStartedRef.current = true;
+    void run(
+      commands.cuaBegin,
+      {
+        ...owner,
+        goal: initial.goal?.trim() || gt`Live desktop view`,
+        mode: policy.mode,
+        safetyPolicy: policy,
+        demo: false,
+        ...(sessionModel ? { cuaModelSelection: sessionModel } : {}),
+      },
+      (result) => {
+        changed(result);
+        desktop.opened({ id: result.id, demo: false });
+        if (result.style === "drive" && result.phase === "running") {
+          void run(commands.cuaObserve, { sessionId: result.id, maxWidth: 1440 }, stepDone);
+        }
+      },
+    );
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- runs once per open when sessions finish loading
+  }, [
+    active,
+    bot.capabilities.cua,
+    bot.enabled,
+    busy,
+    canOperate,
+    initial.autoStart,
+    initial.goal,
+    sessions.isSuccess,
+  ]);
   async function plan() {
     const abort = new AbortController();
     desktop.setController(abort);
@@ -503,13 +574,37 @@ export function ScreenDeck({
                       ) : (
                         !controller && (
                           <>
-                            <Field
-                              label={gt`Goal`}
-                              value={goal}
-                              onChange={setGoal}
-                              placeholder={gt`What should happen on this desktop?`}
-                              maxLength={32768}
-                            />
+                            <div className="flex items-end gap-2">
+                              <div className="min-w-0 flex-1">
+                                <Field
+                                  label={gt`Goal`}
+                                  value={
+                                    speech.preview
+                                      ? `${speech.preview.committed}${speech.preview.tentative}`
+                                      : goal
+                                  }
+                                  onChange={setGoal}
+                                  placeholder={gt`What should happen on this desktop?`}
+                                  maxLength={32768}
+                                />
+                              </div>
+                              {speech.available && (
+                                <Button
+                                  type="button"
+                                  size="icon-sm-pill"
+                                  variant={recording ? "destructive" : "secondary"}
+                                  aria-label={recording ? gt`Stop voice input` : gt`Dictate goal`}
+                                  disabled={transcribing}
+                                  onClick={toggleVoice}
+                                >
+                                  {recording ? (
+                                    <SquareIcon className="size-3 fill-current" />
+                                  ) : (
+                                    <MicIcon />
+                                  )}
+                                </Button>
+                              )}
+                            </div>
                             <div className="flex flex-wrap items-end justify-between gap-2">
                               <Choice
                                 label={gt`Backend`}
@@ -702,6 +797,20 @@ export function ScreenDeck({
                 <TerminalIcon />
                 <T>Terminal</T>
               </Button>
+              {speech.available && (
+                <Button
+                  size="icon-sm-pill"
+                  variant={recording ? "destructive" : "ghost"}
+                  aria-label={recording ? gt`Stop voice input` : gt`Voice input`}
+                  disabled={transcribing}
+                  onClick={() => {
+                    if (!recording && !active) setPanel("control");
+                    toggleVoice();
+                  }}
+                >
+                  {recording ? <SquareIcon className="size-3 fill-current" /> : <MicIcon />}
+                </Button>
+              )}
               <Button
                 size="icon-sm-pill"
                 variant="destructive"

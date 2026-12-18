@@ -7,7 +7,9 @@ import {
   type T3BotInputs,
 } from "@t3tools/contracts";
 import * as B from "@t3tools/t3bot-contracts/index";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -18,6 +20,7 @@ import * as T3BotCatalog from "./T3BotCatalog.ts";
 import * as T3BotCua from "./T3BotCua.ts";
 import * as T3BotTerminal from "./T3BotTerminal.ts";
 import { now, encode } from "./T3BotDatabase.ts";
+import { computeNextRoutineRunAt } from "./routineSchedule.ts";
 import { T3BotValidationError } from "./errors.ts";
 
 const terminalPayload = Schema.decodeUnknownEffect(
@@ -191,6 +194,37 @@ const make = Effect.gen(function* () {
     }
     return yield* settle(id, "cancelled");
   });
+  const tickScheduledRoutines = Effect.fn("T3Bot.tickScheduledRoutines")(function* () {
+    const nowMs = yield* Clock.currentTimeMillis;
+    const all = yield* routines.list();
+    for (const routine of all) {
+      if (!routine.enabled || routine.scheduleKind === "manual") continue;
+      const dueMs = routine.nextRunAt ? Date.parse(routine.nextRunAt) : Number.NaN;
+      if (!Number.isFinite(dueMs)) {
+        const computed = computeNextRoutineRunAt(routine, nowMs);
+        if (computed) {
+          yield* routines.save({ ...routine, nextRunAt: computed, updatedAt: now() });
+        }
+        continue;
+      }
+      if (dueMs > nowMs) continue;
+      const nextRunAt =
+        routine.scheduleKind === "once" ? undefined : computeNextRoutineRunAt(routine, nowMs);
+      const { nextRunAt: _, ...withoutNext } = routine;
+      yield* routines.save({
+        ...withoutNext,
+        ...(routine.scheduleKind === "once" ? { enabled: false } : {}),
+        ...(nextRunAt ? { nextRunAt } : {}),
+        updatedAt: now(),
+      });
+      yield* runRoutineNow(routine.id).pipe(Effect.ignore);
+    }
+  });
+  yield* Effect.forever(
+    Effect.sleep(Duration.seconds(30)).pipe(
+      Effect.andThen(tickScheduledRoutines().pipe(Effect.ignore)),
+    ),
+  ).pipe(Effect.forkIn(scope));
   const listInbox = ({ status, unreadOnly, limit }: T3BotInputs["inboxList"] = {}) =>
     inbox.list(
       sql`WHERE ${sql.and([...(status ? [sql`status=${status}`] : []), ...(unreadOnly ? [sql`data ->> '$.read'=0`] : [])])} ORDER BY (status='pending') DESC,created_at DESC,rowid DESC LIMIT ${Math.min(100, Math.max(1, limit ?? 50))}`,

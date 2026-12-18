@@ -89,13 +89,14 @@ const cua = Effect.fn("T3BotMcp.cua")(
     if (bot && !bot.capabilities.cua) return yield* denied();
     if (i.action === "probe") return yield* s.probeCua(yield* target(i), i.demo);
     if (i.action === "begin" || i.action === "run_plan") {
+      const cuaModelSelection = i.cuaModelSelection ?? bot?.cuaSafetyPolicy.cuaModelSelection;
       const start = {
         endpointId: yield* target(i),
         goal: yield* required(i.goal, "goal"),
         ...(i.botId ? { botId: i.botId } : {}),
         ...(i.mode ? { mode: i.mode } : {}),
         ...(i.demo ? { demo: true } : {}),
-        ...(i.cuaModelSelection ? { cuaModelSelection: i.cuaModelSelection } : {}),
+        ...(cuaModelSelection ? { cuaModelSelection } : {}),
       };
       if (i.action === "begin") return yield* s.beginCua(start);
       return yield* s.runCuaPlan({ ...start, steps: yield* required(i.steps, "steps") });

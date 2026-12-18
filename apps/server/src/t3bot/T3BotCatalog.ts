@@ -2,11 +2,13 @@ import type { T3BotInputs } from "@t3tools/contracts";
 import * as EndpointRuntime from "@t3tools/endpoint-runtime/EndpointRuntime";
 import { redactSecrets } from "@t3tools/t3-cua/safety";
 import * as B from "@t3tools/t3bot-contracts/index";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import { now, unknownCapabilities } from "./T3BotDatabase.ts";
+import { computeNextRoutineRunAt } from "./routineSchedule.ts";
 import * as T3BotStore from "./T3BotStore.ts";
 import { T3BotValidationError } from "./errors.ts";
 
@@ -217,12 +219,21 @@ export const make = Effect.gen(function* () {
   const createRoutine = Effect.fn("T3Bot.createRoutine")(function* (
     input: T3BotInputs["routineCreate"],
   ) {
-    return yield* routines.save({ ...input, id: uuid(), ...timestamps() });
+    const nextRunAt = computeNextRoutineRunAt(input, yield* Clock.currentTimeMillis);
+    return yield* routines.save({
+      ...input,
+      id: uuid(),
+      ...(nextRunAt ? { nextRunAt } : {}),
+      ...timestamps(),
+    });
   });
   const updateRoutine = Effect.fn("T3Bot.updateRoutine")(function* (
     input: T3BotInputs["routineUpdate"],
   ) {
-    return yield* routines.save({ ...(yield* routines.get(input.id)), ...input, updatedAt: now() });
+    const merged = { ...(yield* routines.get(input.id)), ...input, updatedAt: now() };
+    const nextRunAt = computeNextRoutineRunAt(merged, yield* Clock.currentTimeMillis);
+    const { nextRunAt: _, ...withoutNext } = merged;
+    return yield* routines.save(nextRunAt ? { ...withoutNext, nextRunAt } : withoutNext);
   }, sql.withTransaction);
   const buildBotPromptContext = Effect.fn("T3Bot.buildBotPromptContext")(function* (id: B.T3BotId) {
     const bot = yield* bots.get(id);

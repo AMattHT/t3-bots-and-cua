@@ -12,6 +12,8 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Schema from "effect/Schema";
 import { PeerMcpClient } from "../peer/PeerMcpClient.ts";
 import * as B from "@t3tools/t3bot-contracts/index";
+import * as TestClock from "effect/testing/TestClock";
+import { computeNextRoutineRunAt } from "./routineSchedule.ts";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -490,4 +492,36 @@ it.effect("boots with invalid agent trust and accepts a truncated successful pee
       ),
     ),
   ),
+);
+
+it.effect("computes routine schedules and fires due interval routines automatically", () =>
+  Effect.gen(function* () {
+    expect(
+      computeNextRoutineRunAt(
+        { enabled: true, scheduleKind: "cron", scheduleExpr: "30 8 * * *" },
+        Date.parse("2026-12-18T08:00:00.000Z"),
+      ),
+    ).toBe("2026-12-18T08:30:00.000Z");
+    expect(
+      computeNextRoutineRunAt(
+        { enabled: true, scheduleKind: "manual", scheduleExpr: "" },
+        Date.parse("2026-12-18T08:00:00.000Z"),
+      ),
+    ).toBeUndefined();
+
+    const s = yield* T3BotService.T3BotService;
+    const routine = yield* s.createRoutine({
+      name: "Scheduled health check",
+      instruction: "Check disk space",
+      botId,
+      scheduleKind: "interval",
+      scheduleExpr: "1m",
+      enabled: true,
+    });
+    expect(routine.nextRunAt).toBeDefined();
+    yield* TestClock.adjust("90 seconds");
+    const runs = yield* s.listRoutineRuns(routine.id);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]?.status).toBe("queued");
+  }).pipe(Effect.provide(T3Bot.layer.pipe(Layer.provide(base)))),
 );

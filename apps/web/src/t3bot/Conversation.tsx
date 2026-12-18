@@ -53,7 +53,11 @@ export function Conversation({ bot, endpoint, settings, inbox, approvals }: Prop
   const { run, error, busy } = useActions(environmentId);
   const [inspecting, inspect] = useState(false);
   const [binding, bind] = useState<"send" | "bind">();
-  const [computer, open] = useState<{ panel?: "control" | "terminal"; goal?: string }>();
+  const [computer, open] = useState<{
+    panel?: "control" | "terminal";
+    goal?: string;
+    autoStart?: boolean;
+  }>();
   const [cuaEnvOverride, setCuaEnvOverride] = useState<EnvironmentId | undefined>(undefined);
   const [draft, setDraft] = useState("");
   const [sent, setSent] = useState<ReadonlyMap<string, string>>(new Map());
@@ -207,7 +211,7 @@ export function Conversation({ bot, endpoint, settings, inbox, approvals }: Prop
                   variant="ghost-muted"
                   size="icon-sm-pill"
                   aria-label={gt`View computer`}
-                  onClick={() => open({})}
+                  onClick={() => open({ autoStart: true })}
                 >
                   <MonitorIcon />
                 </Button>
@@ -428,7 +432,7 @@ export function Conversation({ bot, endpoint, settings, inbox, approvals }: Prop
           desktop={desktop}
           close={() => inspect(false)}
           settings={settings}
-          open={() => open({})}
+          open={() => open({ autoStart: true })}
           count={approvals.length}
           inbox={inbox}
         />

@@ -1,15 +1,7 @@
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { useSearch } from "@tanstack/react-router";
 import type { T3Bot } from "@t3tools/t3bot-contracts/index";
 import { T, useGT } from "gt-react";
-import {
-  InboxIcon,
-  MonitorIcon,
-  PlusIcon,
-  SearchIcon,
-  StarIcon,
-  PanelLeftIcon,
-  XIcon,
-} from "lucide-react";
+import { InboxIcon, PlusIcon, SearchIcon, StarIcon, PanelLeftIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { Button } from "../components/ui/button";
 import {
@@ -41,8 +33,7 @@ export function BotsPage() {
 function Bots() {
   const gt = useGT();
   const labels = useBotLabels();
-  const navigate = useNavigate();
-  const { bots, endpoints, environmentId, canEdit, botRead } = useCatalog();
+  const { bots, endpoints, canEdit, botRead } = useCatalog();
   const inbox = useInbox();
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState(false);
@@ -202,15 +193,7 @@ function Bots() {
             </Empty>
           )}
         </div>
-        <div className="flex items-center justify-between px-1">
-          <Button
-            size="icon-sm-pill"
-            variant="ghost-muted"
-            aria-label={gt`Manage endpoints`}
-            onClick={() => void navigate({ to: "/endpoints", search: { env: environmentId } })}
-          >
-            <MonitorIcon />
-          </Button>
+        <div className="flex items-center justify-end px-1">
           <Button
             size="sm-pill"
             variant="ghost-muted"

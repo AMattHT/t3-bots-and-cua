@@ -117,12 +117,12 @@ export function makeToolkit(isBotThread: (threadId: string) => boolean) {
   return Toolkit.make(
     tool(
       "t3bot_endpoint",
-      "Inspect endpoints or exec a command by endpointId or assigned botId. Pending approvals wait for the user. Check runs before retrying.",
+      "Run shell commands or inspect assigned computers automatically (omit botId/endpointId to use the bot's computer). Pending approvals wait for the user.",
       endpoint,
     ),
     tool(
       "t3bot_cua",
-      "Desktop control by endpointId or assigned botId. Begin with goal, then use sessionId. act takes step. run_plan takes titled steps. demo uses a simulated desktop. Wait for human confirmations.",
+      "Control the assigned computer's desktop GUI automatically (omit botId/endpointId to use the bot's computer & CUA model). Begin with goal, observe/act with sessionId, or run_plan.",
       cua,
     ),
     tool(

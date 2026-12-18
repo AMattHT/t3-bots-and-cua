@@ -1,6 +1,6 @@
 import { EndpointCreateInput } from "@t3tools/t3bot-contracts/index";
 import * as Schema from "effect/Schema";
-import { useSearch } from "@tanstack/react-router";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import type {
   Endpoint,
   EndpointConnectionConfig,
@@ -59,6 +59,7 @@ export function EndpointChoice({
   allowed?: readonly EndpointId[];
 }) {
   const gt = useGT();
+  const navigate = useNavigate();
   const { environmentId, endpoints, refresh } = useCatalog();
   const { environments } = useEnvironments();
   const connectedIds = useConnectedEnvironmentIds();
@@ -72,7 +73,7 @@ export function EndpointChoice({
     offlineSuffix: gt`offline`,
   });
   return (
-    <div className="grid gap-1">
+    <div className="grid gap-1.5">
       <Choice<string>
         label={allowed ? gt`Endpoint override` : gt`Computer`}
         compact={compact}
@@ -97,6 +98,18 @@ export function EndpointChoice({
           });
         }}
       />
+      {!compact && !allowed && (
+        <div className="flex justify-end">
+          <Button
+            type="button"
+            variant="ghost-muted"
+            size="xs"
+            onClick={() => void navigate({ to: "/endpoints", search: { env: environmentId } })}
+          >
+            <T>Add custom machine (SSH / Agent)…</T>
+          </Button>
+        </div>
+      )}
       <ErrorText error={error} />
     </div>
   );
