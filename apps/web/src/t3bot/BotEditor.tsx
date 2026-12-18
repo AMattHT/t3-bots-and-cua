@@ -1,10 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import type { BotCapabilities, T3Bot, T3BotCreateInput } from "@t3tools/t3bot-contracts/index";
 import { T, useGT } from "gt-react";
 import { Avatar, AvatarPicker } from "./Avatar";
 import { Button } from "../components/ui/button";
 import { useState } from "react";
-import { environmentThreadShells } from "../state/threads";
+import { newThreadId } from "../lib/utils";
+import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
+import { useProjects, useServerConfigs } from "../state/entities";
+import { useEnvironmentProviders } from "../state/environments";
+import { environmentThreadShells, threadEnvironment } from "../state/threads";
 import { confirmDelete, Choice, Editor, Field, ToggleField } from "./Controls";
 import { EndpointChoice } from "./EndpointsPage";
 import { ModelPicker, SafetyFields, withModel } from "./ModelPicker";
@@ -56,6 +61,19 @@ export function BotEditor({
   const { run, error, busy } = useActions(environmentId);
   const labels = useBotLabels();
   const threads = useAtomValue(environmentThreadShells.environmentThreadsAtom(environmentId));
+  const projects = useProjects().filter((p) => p.environmentId === environmentId && !p.archivedAt);
+  const config = useServerConfigs().get(environmentId);
+  const providers = useEnvironmentProviders().get(environmentId) ?? [];
+  const defaultProject = projects.find((p) => p.title === "No project") ?? projects[0];
+  const defaultSettings =
+    defaultProject && config
+      ? resolveProjectSettings(config.settings, defaultProject.id, defaultProject).settings
+      : null;
+  const defaultModelSelection =
+    defaultSettings?.defaultModelSelection ??
+    (config && defaultProject
+      ? resolveProjectDefaultProviderModelSelection(providers, config.settings, defaultProject.id)
+      : null);
   const [draft, setDraft] = useState<T3BotCreateInput>(
     bot ?? {
       name: "",
@@ -89,10 +107,27 @@ export function BotEditor({
   function patch(change: Partial<T3BotCreateInput>) {
     setDraft({ ...draft, ...change });
   }
-  function save() {
+  async function save() {
+    const trimmedName = draft.name.trim();
+    let threadId = draft.threadId;
+    if (!bot && !threadId && defaultProject && defaultSettings && defaultModelSelection) {
+      const next = newThreadId();
+      const created = await run(threadEnvironment.create, {
+        threadId: next,
+        projectId: defaultProject.id,
+        title: trimmedName,
+        modelSelection: defaultModelSelection,
+        runtimeMode: defaultSettings.defaultRuntimeMode,
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      if (created) threadId = next;
+    }
     const input = {
       ...draft,
-      name: draft.name.trim(),
+      name: trimmedName,
+      ...(threadId ? { threadId } : {}),
       endpointIds: (draft.endpointIds ?? []).filter((id) => id !== draft.assignedEndpointId),
     };
     const saved = (updated: T3Bot) => {
@@ -108,7 +143,7 @@ export function BotEditor({
       title={bot ? gt`Bot settings` : gt`Create new Bot`}
       saveLabel={bot ? gt`Save` : gt`Create`}
       onClose={onClose}
-      onSave={save}
+      onSave={() => void save()}
       busy={busy}
       error={error}
       disabled={!canEdit || !draft.name.trim()}

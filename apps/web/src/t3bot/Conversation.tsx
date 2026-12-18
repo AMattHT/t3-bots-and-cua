@@ -49,8 +49,21 @@ type Props = {
 export function Conversation({ bot, endpoint, settings, inbox, approvals }: Props) {
   const gt = useGT();
   const navigate = useNavigate();
-  const { environmentId, canOperate, canEdit } = useCatalog();
+  const { environmentId, canOperate, canEdit, refresh } = useCatalog();
   const { run, error, busy } = useActions(environmentId);
+  const projects = useProjects().filter((p) => p.environmentId === environmentId && !p.archivedAt);
+  const config = useServerConfigs().get(environmentId);
+  const providers = useEnvironmentProviders().get(environmentId) ?? [];
+  const defaultProject = projects.find((p) => p.title === "No project") ?? projects[0];
+  const defaultSettings =
+    defaultProject && config
+      ? resolveProjectSettings(config.settings, defaultProject.id, defaultProject).settings
+      : null;
+  const defaultModelSelection =
+    defaultSettings?.defaultModelSelection ??
+    (config && defaultProject
+      ? resolveProjectDefaultProviderModelSelection(providers, config.settings, defaultProject.id)
+      : null);
   const [inspecting, inspect] = useState(false);
   const [binding, bind] = useState<"send" | "bind">();
   const [computer, open] = useState<{
@@ -89,9 +102,31 @@ export function Conversation({ bot, endpoint, settings, inbox, approvals }: Prop
     (parsed.kind === "message"
       ? canEdit
       : !!endpoint && canOperate && bot.capabilities[parsed.kind]);
+  async function autoBindAndMaybeSend(sendAfter: boolean) {
+    if (!canEdit || !defaultProject || !defaultSettings || !defaultModelSelection) {
+      bind(sendAfter ? "send" : "bind");
+      return;
+    }
+    const next = newThreadId();
+    const created = await run(threadEnvironment.create, {
+      threadId: next,
+      projectId: defaultProject.id,
+      title: bot.name,
+      modelSelection: defaultModelSelection,
+      runtimeMode: defaultSettings.defaultRuntimeMode,
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+    });
+    if (!created) return;
+    await run(commands.botUpdate, { id: bot.id, threadId: next }, () => {
+      refresh();
+      if (sendAfter) dispatch();
+    });
+  }
   function openThread() {
     if (target) void navigate({ to: "/$environmentId/$threadId", params: target });
-    else bind("bind");
+    else void autoBindAndMaybeSend(false);
   }
   function insert(prefix: string) {
     setDraft(prefix + parsed.text);
@@ -355,7 +390,7 @@ export function Conversation({ bot, endpoint, settings, inbox, approvals }: Prop
                 className="flex min-w-0 items-end gap-1 rounded-3xl border bg-muted/50 p-2 focus-within:border-foreground/30"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (parsed.kind === "message" && !target) bind("send");
+                  if (parsed.kind === "message" && !target) void autoBindAndMaybeSend(true);
                   else dispatch();
                 }}
               >
