@@ -2,12 +2,16 @@ name: T3Bot upstream sync
 
 on:
   schedule:
-    - cron: "23 5 * * *"
+    - cron: "23 */6 * * *"
   workflow_dispatch:
     inputs:
       upstream_tag:
         description: Nightly tag (defaults to the newest published nightly)
         type: string
+      auto_merge:
+        description: Auto-merge clean verified sync to main and trigger a nightly release
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -81,6 +85,8 @@ jobs:
     needs: sync
     if: needs.sync.outputs.result != ''
     runs-on: ubuntu-24.04
+    outputs:
+      merged_sha: ${{ steps.land.outputs.merged_sha }}
     permissions:
       contents: write
       issues: write
@@ -105,26 +111,53 @@ jobs:
           else
             cp report.md body.md
           fi
-      - name: Create or update draft pull request
+      - name: Land verified upstream sync
+        id: land
         if: needs.sync.outputs.result == 'merged'
         env:
           GH_TOKEN: ${{ secrets.T3BOT_SYNC_TOKEN || github.token }}
+          GH_REPO: ${{ github.repository }}
           BASE: ${{ github.event.repository.default_branch }}
+          AUTO_MERGE: ${{ github.event_name == 'schedule' || inputs.auto_merge }}
         run: |
+          set -euo pipefail
           git fetch --no-tags "$RUNNER_TEMP/sync/merge.bundle" "refs/heads/$CANDIDATE"
+          merged_sha="$(git rev-parse FETCH_HEAD)"
           test "$(git rev-parse FETCH_HEAD^1)" = "$GITHUB_SHA"
+          body="$RUNNER_TEMP/sync/body.md"
+          if [[ "$AUTO_MERGE" == "true" ]]; then
+            if git -c credential.helper='!gh auth git-credential' push origin \
+              "--force-with-lease=refs/heads/$BASE:$GITHUB_SHA" "FETCH_HEAD:refs/heads/$BASE"; then
+              echo "merged_sha=$merged_sha" >> "$GITHUB_OUTPUT"
+              old_issue=$(gh issue list --state open --search '"Upstream sync blocked" in:title' --json number,title --jq '[.[] | select(.title == "Upstream sync blocked")][0].number // empty')
+              if [[ -n "$old_issue" ]]; then
+                gh issue close "$old_issue" --comment "Resolved automatically by verified upstream sync ($merged_sha)."
+              fi
+              exit 0
+            fi
+            echo "Direct push to $BASE failed (for example, upstream changed .github/workflows/* without T3BOT_SYNC_TOKEN). Falling back to PR/issue." >&2
+          fi
           old=$(git rev-parse --verify --quiet "refs/remotes/origin/$CANDIDATE" || true)
           if [[ -n "$old" ]]; then
             [[ "$(git log -1 --format=%s "$old")" == "chore: sync upstream v"* ]]
           fi
-          git -c credential.helper='!gh auth git-credential' push origin \
-            "--force-with-lease=refs/heads/$CANDIDATE:$old" "FETCH_HEAD:refs/heads/$CANDIDATE"
-          pr=$(gh pr list --head "$CANDIDATE" --base "$BASE" --json number --jq '.[0].number // empty')
-          body="$RUNNER_TEMP/sync/body.md"
-          if [[ -n "$pr" ]]; then
-            gh pr edit "$pr" --body-file "$body"
+          if git -c credential.helper='!gh auth git-credential' push origin \
+            "--force-with-lease=refs/heads/$CANDIDATE:$old" "FETCH_HEAD:refs/heads/$CANDIDATE"; then
+            pr=$(gh pr list --head "$CANDIDATE" --base "$BASE" --json number --jq '.[0].number // empty')
+            if [[ -n "$pr" ]]; then
+              gh pr edit "$pr" --body-file "$body"
+            else
+              gh pr create --draft --base "$BASE" --head "$CANDIDATE" --title "chore: sync upstream nightly" --body-file "$body"
+            fi
           else
-            gh pr create --draft --base "$BASE" --head "$CANDIDATE" --title "chore: sync upstream nightly" --body-file "$body"
+            printf '\n\n### Action needed\nCould not push verified sync commit `%s` with the workflow token (usually because upstream modified `.github/workflows/*`). Add a PAT secret `T3BOT_SYNC_TOKEN` with `repo` and `workflow` scopes, or run `node scripts/t3bot/sync-upstream.ts` locally.\n' "$merged_sha" >> "$body"
+            issue=$(gh issue list --search '"Upstream sync blocked" in:title' --json number,title --jq '[.[] | select(.title == "Upstream sync blocked")][0].number // empty')
+            if [[ -n "$issue" ]]; then
+              gh issue edit "$issue" --body-file "$body"
+            else
+              gh issue create --title "Upstream sync blocked" --body-file "$body"
+            fi
+            exit 1
           fi
       - name: Create or update blocking issue
         if: needs.sync.outputs.result == 'blocked'
@@ -140,3 +173,15 @@ jobs:
             gh issue create --title "Upstream sync blocked" --body-file "$body"
           fi
           exit 1
+
+  release:
+    needs: publish
+    if: needs.publish.outputs.merged_sha != '' && vars.T3BOT_RELEASE_ENABLED == 'true'
+    permissions:
+      actions: read
+      contents: write
+    uses: ./.github/workflows/t3bot-release.yml
+    with:
+      channel: nightly
+      ref: ${{ needs.publish.outputs.merged_sha }}
+    secrets: inherit
