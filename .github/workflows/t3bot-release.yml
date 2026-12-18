@@ -64,13 +64,18 @@ jobs:
           node --input-type=module <<'NODE' >> "$GITHUB_OUTPUT"
           import { formatForkNightlyVersion, resolveReleaseRepository } from "./packages/shared/src/forkIdentity.ts";
           import metadata from "./t3bot.json" with { type: "json" };
-          const { fork } = metadata;
+          const { fork, upstream } = metadata;
           const { fullName } = resolveReleaseRepository();
           if (fullName !== process.env.T3BOT_RELEASE_REPOSITORY || fullName.toLowerCase() === "pingdotgg/t3code") {
             throw new Error("Invalid fork release repository");
           }
           if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(fork.version)) throw new Error("Invalid fork version");
           const date = new Date().toISOString().slice(0, 10).replaceAll("-", "");
+          const upstreamMatch = /^v(\d+\.\d+\.\d+)-nightly\.(\d{8})\.(\d+)$/.exec(upstream.tag);
+          const upstreamBuildFloor =
+            upstreamMatch && upstreamMatch[1] === fork.version && upstreamMatch[2] === date
+              ? Number(upstreamMatch[3]) + 1
+              : 1;
           const prefix = `v${fork.version}-nightly.${date}.`;
           const maxExisting = (process.env.EXISTING_TAGS ?? "")
             .split(/\r?\n/)
@@ -78,7 +83,11 @@ jobs:
             .map((tag) => Number(tag.slice(prefix.length)))
             .filter((n) => Number.isInteger(n) && n > 0)
             .reduce((max, n) => Math.max(max, n), 0);
-          const buildNumber = Math.max(Number(process.env.GITHUB_RUN_NUMBER) || 1, maxExisting + 1);
+          const buildNumber = Math.max(
+            upstreamBuildFloor,
+            Number(process.env.GITHUB_RUN_NUMBER) || 1,
+            maxExisting + 1,
+          );
           const version = process.env.CHANNEL === "nightly"
             ? formatForkNightlyVersion(fork.version, date, buildNumber)
             : fork.version;

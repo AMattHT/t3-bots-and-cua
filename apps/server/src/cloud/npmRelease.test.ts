@@ -34,6 +34,7 @@ const makeService = Effect.fnUntraced(function* (
   run: ProcessRunner.ProcessRunner["Service"]["run"],
   publicRegistry: HttpClient.HttpClient = noPublicRegistry,
   npmInstalled = true,
+  extraEnv: Record<string, string> = { T3BOT_RELEASE_REPOSITORY: "pingdotgg/t3code" },
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -47,6 +48,7 @@ const makeService = Effect.fnUntraced(function* (
     Effect.provideService(HostProcess.Environment, {
       PATH: npmInstalled ? npmBin : "",
       PATHEXT: ".CMD",
+      ...extraEnv,
     }),
   );
 }, Effect.provide(NodeServices.layer));
@@ -159,4 +161,41 @@ it.effect.each(["--registry=https://example.com"])(
       const service = yield* makeService(() => Effect.die("invalid specs must not spawn npm"));
       expect(Result.isFailure(yield* service.get({ spec }).pipe(Effect.result))).toBe(true);
     }),
+);
+
+it.effect("resolves fork tracks and versions from the configured GitHub repository", () =>
+  Effect.gen(function* () {
+    const urls: string[] = [];
+    const service = yield* makeService(
+      () => Effect.die("fork release lookups must not query upstream npm"),
+      HttpClient.make((request) => {
+        urls.push(request.url);
+        const response = request.url.includes("/releases?per_page=100")
+          ? new Response(
+              JSON.stringify([
+                { tag_name: "update-feed", draft: false },
+                { tag_name: "v0.1.17-nightly.20261218.6419", draft: false },
+                { tag_name: "v0.1.17", draft: false },
+              ]),
+            )
+          : request.url.endsWith("/releases/tags/v0.1.17-nightly.20261218.6419")
+            ? new Response("{}", { status: 200 })
+            : new Response("{}", { status: 404 });
+        return Effect.succeed(HttpClientResponse.fromWeb(request, response));
+      }),
+      true,
+      { T3BOT_RELEASE_REPOSITORY: "AMattHT/t3-bots-and-cua" },
+    );
+    expect(yield* service.get({ spec: "nightly" })).toEqual({
+      version: "0.1.17-nightly.20261218.6419",
+    });
+    expect(yield* service.get({ spec: "latest" })).toEqual({ version: "0.1.17" });
+    expect(yield* service.get({ spec: "0.1.17-nightly.20261218.6419" })).toEqual({
+      version: "0.1.17-nightly.20261218.6419",
+    });
+    expect(yield* service.get({ spec: "9.9.9" })).toBeNull();
+    expect(
+      urls.every((url) => url.startsWith("https://api.github.com/repos/AMattHT/t3-bots-and-cua/")),
+    ).toBe(true);
+  }),
 );

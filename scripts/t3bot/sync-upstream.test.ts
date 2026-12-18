@@ -18,14 +18,22 @@ describe("upstream sync", () => {
     expect(latestNightlyTag(["v0.1.20"])).toBeUndefined();
   });
 
-  it("preserves the fork configuration and writes formatted metadata with a final newline", () => {
+  it("preserves fork configuration, advances fork.version with upstream, and writes a final newline", () => {
     const next = {
       tag: "v0.1.18-nightly.20261219.1",
       commit: "a".repeat(40),
       syncedAt: "2026-12-19",
     };
     expect(updateMetadata(metadata, next.tag, next.commit, next.syncedAt)).toBe(
-      JSON.stringify({ ...metadata, upstream: { ...metadata.upstream, ...next } }, null, 2) + "\n",
+      JSON.stringify(
+        {
+          ...metadata,
+          upstream: { ...metadata.upstream, ...next },
+          fork: { ...metadata.fork, version: "0.1.18" },
+        },
+        null,
+        2,
+      ) + "\n",
     );
   });
 

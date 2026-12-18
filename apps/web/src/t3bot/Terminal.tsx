@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import type {
   Endpoint,
   EndpointCommandRun,
@@ -12,21 +13,32 @@ import { Badge } from "../components/ui/badge";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useEnvironmentQuery } from "../state/query";
 import { StatusLabel, Choice, ErrorText, Field, Section, useShells } from "./Controls";
+import type { CuaExecutionTarget } from "./environments";
 import { maxOutput } from "./logic";
 import { terminalStream } from "./rpc/streams";
 import { commands, queries, useActions } from "./state";
 import { useCatalog } from "./Workspace";
 
-export function Terminal({ bot, endpoint }: { bot: T3Bot; endpoint: Endpoint }) {
+export function Terminal({
+  bot,
+  endpoint,
+  target,
+}: {
+  bot: T3Bot;
+  endpoint: Endpoint;
+  target?: CuaExecutionTarget | undefined;
+}) {
   const gt = useGT();
-  const { environmentId, canOperate } = useCatalog();
-  const owner = { botId: bot.id, endpointId: endpoint.id };
+  const catalog = useCatalog();
+  const environmentId = target?.environmentId ?? catalog.environmentId;
+  const endpointId = target?.endpointId ?? endpoint.id;
+  const botId = target ? target.botId : bot.id;
+  const canOperate = useAtomValue(commands.terminalExecute.permissionAtom(environmentId));
+  const owner = { endpointId, ...(botId ? { botId } : {}) };
   const history = useEnvironmentQuery(
     queries.terminalListRuns({ environmentId, input: { ...owner, limit: 20 } }),
   );
-  const stream = useEnvironmentQuery(
-    terminalStream({ environmentId, input: { endpointId: endpoint.id } }),
-  );
+  const stream = useEnvironmentQuery(terminalStream({ environmentId, input: { endpointId } }));
   const { run, error, busy } = useActions(environmentId);
   const cancel = useActions(environmentId);
   const [command, setCommand] = useState("");

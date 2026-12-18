@@ -103,20 +103,22 @@ export function Inspector({ bot, endpoint, desktop, open, close, settings, inbox
             >
               <span className="grid min-w-0 gap-1">
                 <span className="truncate font-medium">
-                  {endpoint?.name ?? gt`Assign a computer`}
+                  {desktop.target?.label ?? endpoint?.name ?? gt`Assign a computer`}
                 </span>
                 {endpoint && (
                   <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
                     <span
                       className={
-                        desktop.active || endpoint.health.status === "online"
+                        desktop.active ||
+                        desktop.target?.isOnline ||
+                        endpoint.health.status === "online"
                           ? "size-1.5 rounded-full bg-success"
                           : "size-1.5 rounded-full bg-muted-foreground"
                       }
                     />
                     {desktop.active
                       ? gt`Working`
-                      : endpoint.health.status === "online"
+                      : desktop.target?.isOnline || endpoint.health.status === "online"
                         ? gt`Awake`
                         : endpoint.health.status === "offline"
                           ? gt`Offline`

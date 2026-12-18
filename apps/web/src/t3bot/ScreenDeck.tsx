@@ -1,5 +1,7 @@
-import { ThreadId } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useQuietThreadShell } from "../state/entities";
+import { useConnectedEnvironmentIds, useEnvironments } from "../state/environments";
 import type {
   CuaAction,
   CuaPlanStep,
@@ -26,6 +28,7 @@ import { Button } from "../components/ui/button";
 import { randomUUID } from "../lib/utils";
 import { useEnvironmentQuery } from "../state/query";
 import { StatusLabel, Choice, ErrorText, Field, Section } from "./Controls";
+import { resolveCuaExecutionTarget } from "./environments";
 import { screenPoint, isSessionOver } from "./logic";
 import { ModelPicker, SafetyFields, withModel } from "./ModelPicker";
 import { QuickAction } from "./QuickAction";
@@ -33,13 +36,33 @@ import { screenStream } from "./rpc/streams";
 import { commands, queries, useActions } from "./state";
 import { useCatalog } from "./Workspace";
 
-export function useComputer(bot: T3Bot, endpoint: Endpoint | undefined, watch: boolean) {
-  const { environmentId } = useCatalog();
+export function useComputer(
+  bot: T3Bot,
+  endpoint: Endpoint | undefined,
+  watch: boolean,
+  overrideEnvironmentId?: EnvironmentId,
+) {
+  const { environmentId: catalogEnvironmentId } = useCatalog();
+  const { environments } = useEnvironments();
+  const connectedIds = useConnectedEnvironmentIds();
+  const target = resolveCuaExecutionTarget({
+    catalogEnvironmentId,
+    bot,
+    endpoint,
+    environments,
+    connectedIds,
+    overrideEnvironmentId,
+  });
+  const targetEnvId = target?.environmentId ?? catalogEnvironmentId;
   const sessions = useEnvironmentQuery(
-    endpoint && bot.capabilities.cua
+    target && bot.capabilities.cua
       ? queries.cuaListSessions({
-          environmentId,
-          input: { botId: bot.id, endpointId: endpoint.id, limit: 10 },
+          environmentId: targetEnvId,
+          input: {
+            endpointId: target.endpointId,
+            ...(target.botId ? { botId: target.botId } : {}),
+            limit: 10,
+          },
         })
       : null,
   );
@@ -50,14 +73,14 @@ export function useComputer(bot: T3Bot, endpoint: Endpoint | undefined, watch: b
   const selected = last && (!latest || last.updatedAt >= latest.updatedAt) ? last : latest;
   const status = useEnvironmentQuery(
     watch && selected
-      ? queries.cuaStatus({ environmentId, input: { sessionId: selected.id } })
+      ? queries.cuaStatus({ environmentId: targetEnvId, input: { sessionId: selected.id } })
       : null,
   );
   const session =
     selected && status.data && status.data.updatedAt >= selected.updatedAt ? status.data : selected;
   const stream = useEnvironmentQuery(
     watch && session && !session.finishedAt
-      ? screenStream({ environmentId, input: { sessionId: session.id } })
+      ? screenStream({ environmentId: targetEnvId, input: { sessionId: session.id } })
       : null,
   );
   const state = stream.data;
@@ -72,6 +95,7 @@ export function useComputer(bot: T3Bot, endpoint: Endpoint | undefined, watch: b
     if (session?.id === next.id) status.refresh();
   }
   return {
+    target,
     sessions,
     status,
     session,
@@ -93,11 +117,30 @@ type Props = {
   endpoint: Endpoint;
   desktop: ReturnType<typeof useComputer>;
   initial: { panel?: "control" | "terminal"; goal?: string };
+  overrideEnvironmentId?: EnvironmentId | undefined;
+  onSelectEnvironment?: (environmentId: EnvironmentId | undefined) => void;
   close: () => void;
 };
-export function ScreenDeck({ bot, endpoint, desktop, initial, close }: Props) {
+export function ScreenDeck({
+  bot,
+  endpoint,
+  desktop,
+  initial,
+  overrideEnvironmentId,
+  onSelectEnvironment,
+  close,
+}: Props) {
   const gt = useGT();
-  const { environmentId, canOperate } = useCatalog();
+  const { environmentId: catalogEnvironmentId } = useCatalog();
+  const { environments } = useEnvironments();
+  const connectedIds = useConnectedEnvironmentIds();
+  const connectedEnvs = environments.filter((env) => connectedIds.includes(env.environmentId));
+  const target = desktop.target;
+  const environmentId = target?.environmentId ?? catalogEnvironmentId;
+  const endpointId = target?.endpointId ?? endpoint.id;
+  const targetBotId = target ? target.botId : bot.id;
+  const targetName = target?.label ?? endpoint.name;
+  const canOperate = useAtomValue(commands.terminalExecute.permissionAtom(environmentId));
   const { sessions, session, screen, state, phase, active, changed, controller, live, status } =
     desktop;
   const [panel, setPanel] = useState(initial.panel);
@@ -112,17 +155,19 @@ export function ScreenDeck({ bot, endpoint, desktop, initial, close }: Props) {
   for (const step of state?.steps ?? []) byId.set(step.stepId, step);
   const steps = [...byId.values()].sort((a, b) => b.seq - a.seq).slice(0, 50);
   const foreground = steps.find((step) => step.activeWindow || step.activeApp);
-  const [backend, setBackend] = useState("demo");
+  const [backend, setBackend] = useState("live");
   const [policy, setPolicy] = useState(bot.cuaSafetyPolicy);
   const [goal, setGoal] = useState(initial.goal ?? "");
   const [plans, setSteps] = useState<readonly { key: string; step: CuaPlanStep }[]>([]);
-  const owner = { botId: bot.id, endpointId: endpoint.id };
+  const owner = { endpointId, ...(targetBotId ? { botId: targetBotId } : {}) };
   function stepDone(step: CuaStepEvent) {
     if (step.outcome === "pending" || !state) status.refresh();
   }
   const selection = policy.cuaModelSelection;
   const thread = useQuietThreadShell(
-    bot.threadId ? { environmentId, threadId: ThreadId.make(bot.threadId) } : null,
+    bot.threadId
+      ? { environmentId: catalogEnvironmentId, threadId: ThreadId.make(bot.threadId) }
+      : null,
   );
   const model = bot.modelSelection;
   const provider =
@@ -203,8 +248,24 @@ export function ScreenDeck({ bot, endpoint, desktop, initial, close }: Props) {
         <div className="relative isolate flex h-[calc(90dvh-var(--media-dialog-titlebar-height,0px))] w-[92vw] max-w-full flex-col items-center justify-center gap-3 before:absolute before:-inset-x-[4vw] before:-inset-y-[5dvh] before:-z-10 before:bg-black/80">
           <div className="flex w-full items-center gap-3 text-sm">
             <div className="min-w-0 flex-1 truncate text-white">
-              <DialogTitle>{endpoint.name}</DialogTitle>
+              <DialogTitle>{targetName}</DialogTitle>
             </div>
+            {onSelectEnvironment && connectedEnvs.length > 1 && !active && (
+              <div className="max-w-56">
+                <Choice<string>
+                  compact
+                  label={gt`Environment`}
+                  value={overrideEnvironmentId ?? target?.directEnvironment?.environmentId ?? ""}
+                  items={[
+                    ...(!target?.directEnvironment ? [["", endpoint.name] as const] : []),
+                    ...connectedEnvs.map((env) => [env.environmentId, env.label] as const),
+                  ]}
+                  onChange={(next) =>
+                    onSelectEnvironment(next ? (next as EnvironmentId) : undefined)
+                  }
+                />
+              </div>
+            )}
             {foreground && (
               <span className="max-w-[40%] truncate text-white/80">
                 {foreground.activeWindow ?? foreground.activeApp}
@@ -282,26 +343,50 @@ export function ScreenDeck({ bot, endpoint, desktop, initial, close }: Props) {
                   <T>Running plan…</T>
                 ) : (
                   <>
-                    <p>{endpoint.name}</p>
+                    <p>{targetName}</p>
                     {bot.capabilities.cua && bot.enabled && (
-                      <Button
-                        variant="glass"
-                        size="sm-pill"
-                        disabled={!canOperate || busy || !sessions.isSuccess}
-                        onClick={() =>
-                          void run(
-                            commands.cuaBegin,
-                            { ...input, demo: true, goal: goal.trim() || gt`Explore the desktop` },
-                            (result) => {
-                              changed(result);
-                              desktop.opened({ id: result.id, demo: true });
-                              setPanel("control");
-                            },
-                          )
-                        }
-                      >
-                        <T>Start demo</T>
-                      </Button>
+                      <div className="flex flex-wrap justify-center gap-2">
+                        <Button
+                          variant="glass"
+                          size="sm-pill"
+                          disabled={!canOperate || busy || !sessions.isSuccess}
+                          onClick={() =>
+                            void run(
+                              commands.cuaBegin,
+                              { ...input, demo: false, goal: goal.trim() || gt`Control desktop` },
+                              (result) => {
+                                changed(result);
+                                desktop.opened({ id: result.id, demo: false });
+                                setPanel("control");
+                              },
+                            )
+                          }
+                        >
+                          <T>Start live CUA</T>
+                        </Button>
+                        <Button
+                          variant="glass"
+                          size="sm-pill"
+                          disabled={!canOperate || busy || !sessions.isSuccess}
+                          onClick={() =>
+                            void run(
+                              commands.cuaBegin,
+                              {
+                                ...input,
+                                demo: true,
+                                goal: goal.trim() || gt`Explore the desktop`,
+                              },
+                              (result) => {
+                                changed(result);
+                                desktop.opened({ id: result.id, demo: true });
+                                setPanel("control");
+                              },
+                            )
+                          }
+                        >
+                          <T>Start demo</T>
+                        </Button>
+                      </div>
                     )}
                   </>
                 )}
@@ -335,7 +420,7 @@ export function ScreenDeck({ bot, endpoint, desktop, initial, close }: Props) {
                     </Button>
                   </div>
                   {panel === "terminal" ? (
-                    <Terminal bot={bot} endpoint={endpoint} />
+                    <Terminal bot={bot} endpoint={endpoint} target={target} />
                   ) : (
                     <>
                       {session && active ? (
@@ -444,7 +529,7 @@ export function ScreenDeck({ bot, endpoint, desktop, initial, close }: Props) {
                               </Button>
                             </div>
                             {backend === "live" && (
-                              <p className="text-xs text-warning-foreground">{gt`Live actions can control ${{ name: endpoint.name }}.`}</p>
+                              <p className="text-xs text-warning-foreground">{gt`Live actions can control ${{ name: targetName }}.`}</p>
                             )}
                             <details>
                               <summary className="cursor-pointer">

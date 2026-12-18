@@ -61,9 +61,21 @@ export function updateMetadata(
   commit: string,
   syncedAt: string,
 ) {
+  const upstreamCore = /^v(\d+\.\d+\.\d+)-/.exec(tag)?.[1];
+  const currentForkVersion = typeof metadata.fork.version === "string" ? metadata.fork.version : "";
+  const nextForkVersion =
+    upstreamCore &&
+    (!/^\d+\.\d+\.\d+$/.test(currentForkVersion) ||
+      compareSemverVersions(upstreamCore, currentForkVersion) > 0)
+      ? upstreamCore
+      : metadata.fork.version;
   return (
     JSON.stringify(
-      { ...metadata, upstream: { ...metadata.upstream, tag, commit, syncedAt } },
+      {
+        ...metadata,
+        upstream: { ...metadata.upstream, tag, commit, syncedAt },
+        fork: { ...metadata.fork, version: nextForkVersion },
+      },
       null,
       2,
     ) + "\n"

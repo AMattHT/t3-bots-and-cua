@@ -3,7 +3,9 @@ import * as EndpointRuntime from "@t3tools/endpoint-runtime/EndpointRuntime";
 import { redactSecrets } from "@t3tools/t3-cua/safety";
 import * as B from "@t3tools/t3bot-contracts/index";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as PeerLinks from "../peer/PeerLinks.ts";
 import { now, unknownCapabilities } from "./T3BotDatabase.ts";
 import * as T3BotStore from "./T3BotStore.ts";
 import { T3BotValidationError } from "./errors.ts";
@@ -17,6 +19,47 @@ function timestamps() {
 export const make = Effect.gen(function* () {
   const { sql, bots, endpoints, memories, skills, routines } = yield* T3BotStore.T3BotStore;
   const runtime = yield* EndpointRuntime.EndpointRuntime;
+  const peerLinks = yield* Effect.serviceOption(PeerLinks.PeerLinks);
+  const syncPeerLinkEndpoints = Effect.fn("T3Bot.syncPeerLinkEndpoints")(function* () {
+    const existing = yield* endpoints.list();
+    if (Option.isNone(peerLinks)) return existing;
+    const names = yield* peerLinks.value.names.pipe(Effect.orElseSucceed(() => []));
+    if (!names.length) return existing;
+    const byEnvId = new Map<string, B.Endpoint>();
+    for (const endpoint of existing) {
+      if (endpoint.connection.transport === "linked-environment") {
+        byEnvId.set(endpoint.connection.environmentId, endpoint);
+      }
+    }
+    let changed = false;
+    for (const peer of names) {
+      const current = byEnvId.get(peer.environmentId);
+      if (!current) {
+        yield* endpoints.save({
+          id: B.EndpointId.make(`env:${peer.environmentId}`),
+          name: peer.label,
+          os: "linux",
+          arch: "unknown",
+          connection: { transport: "linked-environment", environmentId: peer.environmentId },
+          policy: {
+            approvalMode: "ask-risky",
+            maxConcurrency: 4,
+            commandTimeoutMs: 60_000,
+            allowedCommandPrefixes: [],
+            blockedCommandPatterns: [],
+          },
+          capabilities: unknownCapabilities,
+          health: { status: "unknown" },
+          ...timestamps(),
+        });
+        changed = true;
+      } else if (current.id === `env:${peer.environmentId}` && current.name !== peer.label) {
+        yield* endpoints.save({ ...current, name: peer.label, updatedAt: now() });
+        changed = true;
+      }
+    }
+    return changed ? yield* endpoints.list() : existing;
+  });
   const listBots = () => bots.list(sql`ORDER BY is_primary DESC,rowid`);
   const threads = new Map<string, Set<B.T3BotId>>();
   function indexBot(bot: B.T3Bot, previous?: B.T3Bot) {
@@ -214,7 +257,7 @@ export const make = Effect.gen(function* () {
     updateBot,
     deleteBot,
     buildBotPromptContext,
-    listEndpoints: () => endpoints.list(),
+    listEndpoints: syncPeerLinkEndpoints,
     getEndpoint: endpoints.get,
     createEndpoint,
     updateEndpoint,

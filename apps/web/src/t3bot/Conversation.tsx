@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
-import { ThreadId } from "@t3tools/contracts";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type {
   BotInboxItem,
   Endpoint,
@@ -19,6 +19,7 @@ import {
   TerminalIcon,
 } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
+import ChatView from "../components/ChatView";
 import { Button } from "../components/ui/button";
 import { Menu, MenuTrigger, MenuItem, MenuPopup } from "../components/ui/menu";
 import { Textarea } from "../components/ui/textarea";
@@ -53,17 +54,27 @@ export function Conversation({ bot, endpoint, settings, inbox, approvals }: Prop
   const [inspecting, inspect] = useState(false);
   const [binding, bind] = useState<"send" | "bind">();
   const [computer, open] = useState<{ panel?: "control" | "terminal"; goal?: string }>();
+  const [cuaEnvOverride, setCuaEnvOverride] = useState<EnvironmentId | undefined>(undefined);
   const [draft, setDraft] = useState("");
   const [sent, setSent] = useState<ReadonlyMap<string, string>>(new Map());
   const input = useRef<HTMLTextAreaElement>(null);
   const target = bot.threadId ? { environmentId, threadId: ThreadId.make(bot.threadId) } : null;
-  const turns = useThreadVisibleTurnItems(target);
-  const desktop = useComputer(bot, endpoint, !!computer || inspecting);
+  const turns = useThreadVisibleTurnItems(target ? null : target);
+  const desktop = useComputer(bot, endpoint, !!computer || inspecting, cuaEnvOverride);
+  const execTarget = desktop.target;
+  const terminalEnvId = execTarget?.environmentId ?? environmentId;
+  const terminalEndpointId = execTarget?.endpointId ?? endpoint?.id;
+  const terminalBotId = execTarget ? execTarget.botId : bot.id;
+  const terminalActions = useActions(terminalEnvId);
   const history = useEnvironmentQuery(
-    endpoint && bot.capabilities.terminal
+    endpoint && terminalEndpointId && bot.capabilities.terminal && !target
       ? queries.terminalListRuns({
-          environmentId,
-          input: { botId: bot.id, endpointId: endpoint.id, limit: 10 },
+          environmentId: terminalEnvId,
+          input: {
+            endpointId: terminalEndpointId,
+            ...(terminalBotId ? { botId: terminalBotId } : {}),
+            limit: 10,
+          },
         })
       : null,
   );
@@ -91,10 +102,15 @@ export function Conversation({ bot, endpoint, settings, inbox, approvals }: Prop
         setSent((previous) => new Map([...previous, [id, parsed.text] as const].slice(-80)));
         clear();
       });
-    } else if (endpoint && parsed.kind === "terminal") {
-      void run(
+    } else if (endpoint && terminalEndpointId && parsed.kind === "terminal") {
+      void terminalActions.run(
         commands.terminalExecute,
-        { botId, endpointId: endpoint.id, command: parsed.text, shell: "auto" },
+        {
+          endpointId: terminalEndpointId,
+          ...(terminalBotId ? { botId: terminalBotId } : {}),
+          command: parsed.text,
+          shell: "auto",
+        },
         () => {
           clear();
           history.refresh();
@@ -173,7 +189,7 @@ export function Conversation({ bot, endpoint, settings, inbox, approvals }: Prop
   return (
     <>
       <section className="flex min-w-0 flex-1 flex-col">
-        <header className="relative flex h-12 shrink-0 items-center justify-center px-14">
+        <header className="relative flex h-12 shrink-0 items-center justify-center border-b px-14">
           <button
             type="button"
             aria-expanded={inspecting}
@@ -184,7 +200,29 @@ export function Conversation({ bot, endpoint, settings, inbox, approvals }: Prop
             <span className="truncate">{bot.name}</span>
             <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
           </button>
-          <div className="absolute right-3">
+          <div className="absolute right-3 flex items-center gap-1">
+            {endpoint && (
+              <>
+                <Button
+                  variant="ghost-muted"
+                  size="icon-sm-pill"
+                  aria-label={gt`View computer`}
+                  onClick={() => open({})}
+                >
+                  <MonitorIcon />
+                </Button>
+                {bot.capabilities.terminal && (
+                  <Button
+                    variant="ghost-muted"
+                    size="icon-sm-pill"
+                    aria-label={gt`Open terminal`}
+                    onClick={() => open({ panel: "terminal" })}
+                  >
+                    <TerminalIcon />
+                  </Button>
+                )}
+              </>
+            )}
             <Button
               variant="ghost-muted"
               size="icon-sm-pill"
@@ -196,17 +234,13 @@ export function Conversation({ bot, endpoint, settings, inbox, approvals }: Prop
             </Button>
           </div>
         </header>
-        <div className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto scrollbar-gutter-both">
-          {conversation.length || approvals.length ? (
-            <div className="mx-auto grid w-full max-w-3xl shrink-0 gap-4 px-5 py-6">
-              {conversation.map((m) => (
-                <div key={m.key} className="min-w-0">
-                  {m.content}
-                </div>
-              ))}
-              {approvals.map((item) => (
-                <div key={item.id} className="max-w-lg">
+        {target ? (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            {approvals.length > 0 && (
+              <div className="mx-auto grid w-full max-w-3xl shrink-0 gap-2 px-4 pt-3">
+                {approvals.map((item) => (
                   <InboxRow
+                    key={item.id}
                     inline
                     item={item}
                     onDecision={() => {
@@ -214,139 +248,178 @@ export function Conversation({ bot, endpoint, settings, inbox, approvals }: Prop
                       desktop.sessions.refresh();
                     }}
                   />
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="m-auto flex max-w-full flex-col items-center gap-3 px-5 text-center">
-              <Avatar avatar={bot.avatar} size={84} />
-              <h2 className="max-w-full truncate text-2xl font-semibold tracking-tight">
-                {bot.name}
-              </h2>
-              <div className="flex flex-wrap justify-center gap-2">
-                {!target && (
-                  <Button
-                    size="sm-pill"
-                    variant="secondary"
-                    disabled={!canEdit}
-                    onClick={openThread}
-                  >
-                    <MessageSquarePlusIcon />
-                    <T>Bind a thread</T>
-                  </Button>
-                )}
-                {endpoint && (
-                  <Button size="sm-pill" variant="secondary" onClick={() => open({})}>
-                    <MonitorIcon />
-                    {endpoint.name}
-                  </Button>
-                )}
+                ))}
               </div>
-            </div>
-          )}
-        </div>
-        <div className="mx-auto grid w-full max-w-3xl gap-2 px-4 pt-2 pb-5">
-          <ErrorText error={error ?? history.error ?? desktop.sessions.error} />
-          {busy && (
-            <div
-              role="status"
-              className="flex items-center justify-center gap-2 text-xs text-muted-foreground"
-            >
-              {parsed.kind === "terminal" ? (
-                <>
-                  <T>Running command…</T>
-                  <Button
-                    variant="secondary"
-                    size="xs-pill"
-                    onClick={() => open({ panel: "terminal" })}
-                  >
-                    <T>Open terminal</T>
-                  </Button>
-                </>
-              ) : (
-                <T>Sending…</T>
-              )}
-            </div>
-          )}
-          {!bot.enabled ? (
-            <p className="text-center text-xs text-muted-foreground">
-              <T>This bot is disabled.</T>
-            </p>
-          ) : (
-            parsed.kind !== "message" && (
-              <p className="truncate px-3 text-xs text-muted-foreground">
-                {parsed.kind === "terminal" ? gt`Terminal` : gt`Computer task`} ·{" "}
-                {endpoint?.name ?? gt`No computer assigned`}
-              </p>
-            )
-          )}
-          <form
-            className="flex min-w-0 items-end gap-1 rounded-3xl border bg-muted/50 p-2 focus-within:border-foreground/30"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (parsed.kind === "message" && !target) bind("send");
-              else dispatch();
-            }}
-          >
-            <Menu>
-              <MenuTrigger
-                render={
-                  <Button size="icon-sm-pill" variant="ghost" aria-label={gt`Message actions`} />
-                }
-              >
-                <PlusIcon />
-              </MenuTrigger>
-              <MenuPopup side="top" align="start">
-                <MenuItem disabled={!target && !canEdit} onClick={openThread}>
-                  {target ? <T>Open full thread</T> : <T>Bind thread</T>}
-                </MenuItem>
-                <MenuItem disabled={!endpoint} onClick={() => open({})}>
-                  <MonitorIcon />
-                  <T>View computer</T>
-                </MenuItem>
-                <MenuItem
-                  disabled={!endpoint || !canOperate || !bot.capabilities.terminal}
-                  onClick={() => insert("!")}
-                >
-                  <TerminalIcon />
-                  <T>Run a command</T>
-                </MenuItem>
-                <MenuItem
-                  disabled={!endpoint || !canOperate || !bot.capabilities.cua}
-                  onClick={() => insert("/cua ")}
-                >
-                  <MonitorIcon />
-                  <T>Start a computer task</T>
-                </MenuItem>
-              </MenuPopup>
-            </Menu>
-            <div className="min-w-0 flex-1 [&_textarea]:resize-none">
-              <Textarea
-                ref={input}
-                unstyled
-                rows={1}
-                value={draft}
-                aria-label={gt`Message ${{ name: bot.name }}`}
-                placeholder={gt`Message ${{ name: bot.name }}`}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    if (allowed && parsed.text) e.currentTarget.form?.requestSubmit();
-                  }
-                }}
+            )}
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+              <ChatView
+                key={target.threadId}
+                environmentId={target.environmentId}
+                threadId={target.threadId}
+                routeKind="server"
+                reserveTitleBarControlInset={false}
               />
             </div>
-            <Button
-              size="icon-sm-pill"
-              type="submit"
-              disabled={!allowed || !parsed.text}
-              aria-label={gt`Send`}
-            >
-              <ArrowUpIcon />
-            </Button>
-          </form>
-        </div>
+          </div>
+        ) : (
+          <>
+            <div className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto scrollbar-gutter-both">
+              {conversation.length || approvals.length ? (
+                <div className="mx-auto grid w-full max-w-3xl shrink-0 gap-4 px-5 py-6">
+                  {conversation.map((m) => (
+                    <div key={m.key} className="min-w-0">
+                      {m.content}
+                    </div>
+                  ))}
+                  {approvals.map((item) => (
+                    <div key={item.id} className="max-w-lg">
+                      <InboxRow
+                        inline
+                        item={item}
+                        onDecision={() => {
+                          history.refresh();
+                          desktop.sessions.refresh();
+                        }}
+                      />
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="m-auto flex max-w-full flex-col items-center gap-3 px-5 text-center">
+                  <Avatar avatar={bot.avatar} size={84} />
+                  <h2 className="max-w-full truncate text-2xl font-semibold tracking-tight">
+                    {bot.name}
+                  </h2>
+                  <div className="flex flex-wrap justify-center gap-2">
+                    <Button
+                      size="sm-pill"
+                      variant="secondary"
+                      disabled={!canEdit}
+                      onClick={openThread}
+                    >
+                      <MessageSquarePlusIcon />
+                      <T>Bind a thread</T>
+                    </Button>
+                    {endpoint && (
+                      <Button size="sm-pill" variant="secondary" onClick={() => open({})}>
+                        <MonitorIcon />
+                        {execTarget?.label ?? endpoint.name}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="mx-auto grid w-full max-w-3xl gap-2 px-4 pt-2 pb-5">
+              <ErrorText
+                error={error ?? terminalActions.error ?? history.error ?? desktop.sessions.error}
+              />
+              {(busy || terminalActions.busy) && (
+                <div
+                  role="status"
+                  className="flex items-center justify-center gap-2 text-xs text-muted-foreground"
+                >
+                  {parsed.kind === "terminal" ? (
+                    <>
+                      <T>Running command…</T>
+                      <Button
+                        variant="secondary"
+                        size="xs-pill"
+                        onClick={() => open({ panel: "terminal" })}
+                      >
+                        <T>Open terminal</T>
+                      </Button>
+                    </>
+                  ) : (
+                    <T>Sending…</T>
+                  )}
+                </div>
+              )}
+              {!bot.enabled ? (
+                <p className="text-center text-xs text-muted-foreground">
+                  <T>This bot is disabled.</T>
+                </p>
+              ) : (
+                parsed.kind !== "message" && (
+                  <p className="truncate px-3 text-xs text-muted-foreground">
+                    {parsed.kind === "terminal" ? gt`Terminal` : gt`Computer task`} ·{" "}
+                    {execTarget?.label ?? endpoint?.name ?? gt`No computer assigned`}
+                  </p>
+                )
+              )}
+              <form
+                className="flex min-w-0 items-end gap-1 rounded-3xl border bg-muted/50 p-2 focus-within:border-foreground/30"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (parsed.kind === "message" && !target) bind("send");
+                  else dispatch();
+                }}
+              >
+                <Menu>
+                  <MenuTrigger
+                    render={
+                      <Button
+                        size="icon-sm-pill"
+                        variant="ghost"
+                        aria-label={gt`Message actions`}
+                      />
+                    }
+                  >
+                    <PlusIcon />
+                  </MenuTrigger>
+                  <MenuPopup side="top" align="start">
+                    <MenuItem disabled={!target && !canEdit} onClick={openThread}>
+                      {target ? <T>Open full thread</T> : <T>Bind thread</T>}
+                    </MenuItem>
+                    <MenuItem disabled={!endpoint} onClick={() => open({})}>
+                      <MonitorIcon />
+                      <T>View computer</T>
+                    </MenuItem>
+                    <MenuItem
+                      disabled={!endpoint || !canOperate || !bot.capabilities.terminal}
+                      onClick={() => insert("!")}
+                    >
+                      <TerminalIcon />
+                      <T>Run a command</T>
+                    </MenuItem>
+                    <MenuItem
+                      disabled={!endpoint || !canOperate || !bot.capabilities.cua}
+                      onClick={() => insert("/cua ")}
+                    >
+                      <MonitorIcon />
+                      <T>Start a computer task</T>
+                    </MenuItem>
+                  </MenuPopup>
+                </Menu>
+                <div className="min-w-0 flex-1 [&_textarea]:resize-none">
+                  <Textarea
+                    ref={input}
+                    unstyled
+                    rows={1}
+                    value={draft}
+                    aria-label={gt`Message ${{ name: bot.name }}`}
+                    placeholder={gt`Message ${{ name: bot.name }}`}
+                    onChange={(e) => setDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        if (allowed && parsed.text) e.currentTarget.form?.requestSubmit();
+                      }
+                    }}
+                  />
+                </div>
+                <Button
+                  size="icon-sm-pill"
+                  type="submit"
+                  disabled={!allowed || !parsed.text}
+                  aria-label={gt`Send`}
+                >
+                  <ArrowUpIcon />
+                </Button>
+              </form>
+            </div>
+          </>
+        )}
       </section>
       {inspecting && (
         <Inspector
@@ -377,6 +450,8 @@ export function Conversation({ bot, endpoint, settings, inbox, approvals }: Prop
           endpoint={endpoint}
           initial={computer}
           desktop={desktop}
+          overrideEnvironmentId={cuaEnvOverride}
+          onSelectEnvironment={setCuaEnvOverride}
           close={() => {
             open(undefined);
             history.refresh();

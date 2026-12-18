@@ -13,6 +13,7 @@ import { MonitorIcon, PlusIcon, RadioIcon } from "lucide-react";
 import { useState } from "react";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import { useConnectedEnvironmentIds, useEnvironments } from "../state/environments";
 import {
   StatusLabel,
   Choice,
@@ -25,6 +26,13 @@ import {
   ToggleField,
   useShells,
 } from "./Controls";
+import {
+  buildComputerChoices,
+  environmentToEndpointInput,
+  findEndpointForEnvironment,
+  isVirtualEnvChoice,
+  virtualEnvId,
+} from "./environments";
 import { commands, useActions } from "./state";
 import { useCatalog, Workspace } from "./Workspace";
 
@@ -51,21 +59,46 @@ export function EndpointChoice({
   allowed?: readonly EndpointId[];
 }) {
   const gt = useGT();
-  const { endpoints } = useCatalog();
+  const { environmentId, endpoints, refresh } = useCatalog();
+  const { environments } = useEnvironments();
+  const connectedIds = useConnectedEnvironmentIds();
+  const { run, busy, error } = useActions(environmentId);
+  const choices = buildComputerChoices({
+    catalogEnvironmentId: environmentId,
+    endpoints,
+    environments,
+    connectedIds,
+    allowed,
+    offlineSuffix: gt`offline`,
+  });
   return (
-    <Choice<EndpointId | "">
-      label={allowed ? gt`Endpoint override` : gt`Computer`}
-      compact={compact}
-      disabled={disabled}
-      value={value ?? ""}
-      items={[
-        ["", allowed ? gt`Bot default` : gt`Unassigned`],
-        ...endpoints
-          .filter((e) => !allowed || allowed.includes(e.id))
-          .map((e) => [e.id, e.name] as const),
-      ]}
-      onChange={(next) => onChange(next || null)}
-    />
+    <div className="grid gap-1">
+      <Choice<string>
+        label={allowed ? gt`Endpoint override` : gt`Computer`}
+        compact={compact}
+        disabled={disabled || busy}
+        value={value ?? ""}
+        items={[["", allowed ? gt`Bot default` : gt`Unassigned`], ...choices]}
+        onChange={(next) => {
+          if (!next) {
+            onChange(null);
+            return;
+          }
+          if (!isVirtualEnvChoice(next)) {
+            onChange(next as EndpointId);
+            return;
+          }
+          const envId = virtualEnvId(next);
+          const env = environments.find((item) => item.environmentId === envId);
+          if (!env) return;
+          void run(commands.endpointCreate, environmentToEndpointInput(env), (created) => {
+            refresh();
+            onChange(created.id);
+          });
+        }}
+      />
+      <ErrorText error={error} />
+    </div>
   );
 }
 
@@ -147,6 +180,8 @@ function EndpointList() {
   const gt = useGT();
   const { endpoints, bots, environmentId, refresh, canOperate, terminalRead, botRead } =
     useCatalog();
+  const { environments } = useEnvironments();
+  const connectedIds = useConnectedEnvironmentIds();
   const { run, error, busy } = useActions(environmentId);
   const [editor, setEditor] = useState<Endpoint | "new" | null>(null);
   if (!terminalRead)
@@ -155,6 +190,7 @@ function EndpointList() {
         <T>Terminal read access is required to view endpoints.</T>
       </Empty>
     );
+  const connectedSet = new Set(connectedIds);
   return (
     <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
       <div className="mx-auto grid max-w-3xl gap-6 p-4 @2xl:p-8">
@@ -164,7 +200,10 @@ function EndpointList() {
               <T>Assigned endpoints</T>
             </h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              <T>Manage where bots can run commands and control a desktop.</T>
+              <T>
+                Bots and CUA pull automatically from your connected T3 Code environments, or custom
+                endpoints below.
+              </T>
             </p>
           </div>
           <Button size="sm-pill" disabled={!canOperate} onClick={() => setEditor("new")}>
@@ -173,6 +212,74 @@ function EndpointList() {
           </Button>
         </div>
         <ErrorText error={error} />
+        {environments.length > 0 && (
+          <section className="grid gap-3">
+            <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+              <T>T3 Code environments</T>
+            </h3>
+            {environments.map((env) => {
+              const online = connectedSet.has(env.environmentId);
+              const existing = findEndpointForEnvironment(
+                endpoints,
+                environmentId,
+                env.environmentId,
+              );
+              const platform = env.serverConfig?.environment.platform.os ?? "unknown";
+              const arch = env.serverConfig?.environment.platform.arch ?? "unknown";
+              const version = env.serverConfig?.environment.serverVersion;
+              return (
+                <article
+                  key={env.environmentId}
+                  className="flex flex-wrap items-center gap-4 rounded-2xl bg-muted/50 p-4"
+                >
+                  <div className="grid min-w-0 flex-1 basis-64 gap-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <MonitorIcon className="size-4 shrink-0 text-muted-foreground" />
+                      <h4 className="truncate font-medium">{env.label}</h4>
+                      <Badge variant={online ? "success" : "secondary"}>
+                        {online ? <T>Connected</T> : <T>Offline</T>}
+                      </Badge>
+                      {env.environmentId === environmentId && (
+                        <Badge variant="outline">
+                          <T>Current</T>
+                        </Badge>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                      <span>
+                        {platform} / {arch}
+                      </span>
+                      {version && <span>v{version}</span>}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {existing ? (
+                      <Badge variant="outline">
+                        <T>Available for CUA</T>
+                      </Badge>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={!canOperate || busy}
+                        onClick={() =>
+                          void run(
+                            commands.endpointCreate,
+                            environmentToEndpointInput(env),
+                            refresh,
+                          )
+                        }
+                      >
+                        <PlusIcon />
+                        <T>Add to bots</T>
+                      </Button>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </section>
+        )}
         {!endpoints.length && (
           <Empty>
             <T>Add an endpoint to get started.</T>

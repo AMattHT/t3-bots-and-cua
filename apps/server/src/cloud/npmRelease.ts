@@ -3,7 +3,9 @@ import {
   ServerNpmReleaseInput,
   type ServerNpmRelease,
 } from "@t3tools/contracts";
-import { npmReleaseDatabaseMigration } from "@t3tools/shared/cliRelease";
+import { newestCliReleaseVersion, npmReleaseDatabaseMigration } from "@t3tools/shared/cliRelease";
+import { resolveReleaseRepository } from "@t3tools/shared/forkIdentity";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
@@ -13,7 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { HttpClient } from "effect/http";
+import { HttpClient, HttpClientRequest } from "effect/http";
 
 import * as ProcessRunner from "../processRunner.ts";
 
@@ -25,6 +27,13 @@ const decodeManifest = Schema.decodeUnknownOption(
 );
 const decodeError = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ error: Schema.Struct({ code: Schema.String }) })),
+);
+const decodeGithubReleases = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Array(
+      Schema.Struct({ tag_name: Schema.String, draft: Schema.optional(Schema.Boolean) }),
+    ),
+  ),
 );
 const decodeInput = Schema.decodeUnknownEffect(ServerNpmReleaseInput);
 
@@ -58,6 +67,53 @@ function toRelease(spec: string, json: string) {
 export const make = Effect.fn("NpmRelease.make")(function* () {
   const runner = yield* ProcessRunner.ProcessRunner;
   const http = yield* HttpClient.HttpClient;
+  const env = yield* HostProcess.Environment;
+  const lookupForkGithub = Effect.fn("NpmRelease.lookupForkGithub")(function* (
+    repoFullName: string,
+    spec: string,
+  ) {
+    const unavailable = new ServerNpmReleaseError({
+      reason: "Could not read release metadata from the fork repository.",
+    });
+    const token = env.GH_TOKEN?.trim() || env.GITHUB_TOKEN?.trim();
+    const request = (url: string) => {
+      const base = HttpClientRequest.get(url).pipe(
+        HttpClientRequest.setHeader("Accept", "application/vnd.github+json"),
+        HttpClientRequest.setHeader("User-Agent", "t3code-fork-updater"),
+      );
+      return token ? HttpClientRequest.bearerToken(base, token) : base;
+    };
+    if (spec === "nightly" || spec === "latest") {
+      const response = yield* http
+        .execute(
+          request(`https://api.github.com/repos/${repoFullName}/releases?per_page=100&page=1`),
+        )
+        .pipe(
+          Effect.timeout(Duration.seconds(15)),
+          Effect.mapError(() => unavailable),
+        );
+      if (response.status === 404) return null;
+      if (response.status < 200 || response.status >= 300) return yield* unavailable;
+      const body = yield* response.text.pipe(Effect.mapError(() => unavailable));
+      const releases = Option.getOrUndefined(decodeGithubReleases(body));
+      if (!releases) return yield* unavailable;
+      const found = newestCliReleaseVersion(releases, spec === "nightly" ? "nightly" : "stable");
+      return found ? { version: found } : null;
+    }
+    const response = yield* http
+      .execute(
+        request(
+          `https://api.github.com/repos/${repoFullName}/releases/tags/v${encodeURIComponent(spec)}`,
+        ),
+      )
+      .pipe(
+        Effect.timeout(Duration.seconds(15)),
+        Effect.mapError(() => unavailable),
+      );
+    if (response.status === 404) return null;
+    if (response.status < 200 || response.status >= 300) return yield* unavailable;
+    return { version: spec };
+  });
   const lookupPublic = Effect.fn("NpmRelease.lookupPublic")(function* (spec: string) {
     const unreachable = new ServerNpmReleaseError({
       reason: "npm is not installed and the public npm registry could not be reached.",
@@ -79,6 +135,10 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
     capacity: 32,
     timeToLive: Duration.minutes(1),
     lookup: Effect.fn("NpmRelease.lookup")(function* (spec: string) {
+      const releaseRepo = resolveReleaseRepository(env);
+      if (releaseRepo.isFork) {
+        return yield* lookupForkGithub(releaseRepo.fullName, spec);
+      }
       // Without npm there is no configured registry to honor, so use the public one.
       const npmPath = yield* resolveCommandPath("npm");
       if (npmPath === null) return yield* lookupPublic(spec);
