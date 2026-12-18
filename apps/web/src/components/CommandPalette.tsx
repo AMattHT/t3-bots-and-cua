@@ -2093,6 +2093,29 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  actionItems.push(
+    {
+      kind: "action",
+      value: "action:bots",
+      searchTerms: ["bots", "t3-bots", "terminal", "cua", "inbox"],
+      title: gt`Open T3-Bots`,
+      icon: <BotIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/bots" });
+      },
+    },
+    {
+      kind: "action",
+      value: "action:endpoints",
+      searchTerms: ["endpoints", "machines", "ssh", "t3-bots"],
+      title: gt`Manage Endpoints`,
+      icon: <MonitorIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/endpoints" });
+      },
+    },
+  );
+
   actionItems.push({
     kind: "action",
     value: "action:usage",

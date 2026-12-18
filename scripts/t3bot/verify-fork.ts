@@ -9,6 +9,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 const tests = [
+  "apps/web/src/t3bot/",
   "apps/server/src/t3bot/t3bot.test.ts",
   "apps/server/src/mcp/toolkits/t3bot/handlers.test.ts",
   "apps/server/src/auth/RpcAuthorization.test.ts",
@@ -29,6 +30,14 @@ const tests = [
 ];
 
 const paths = [
+  "apps/web/package.json",
+  "apps/web/src/t3bot/",
+  "apps/web/src/routes/_chat.bots.tsx",
+  "apps/web/src/routes/_chat.endpoints.tsx",
+  "apps/web/src/routeTree.gen.ts",
+  "apps/web/src/components/CommandPalette.tsx",
+  "apps/web/src/components/sidebar/SidebarChrome.tsx",
+  "apps/web/src/components/sidebar/mainAppLocation.ts",
   "apps/server/src/t3bot/",
   "apps/server/src/mcp/toolkits/t3bot/",
   "apps/server/src/auth/RpcAuthorization.ts",
