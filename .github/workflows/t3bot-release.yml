@@ -181,6 +181,7 @@ jobs:
     needs: [bundle, package]
     runs-on: ubuntu-24.04
     permissions:
+      actions: read
       contents: write
     env:
       GH_REPO: ${{ needs.bundle.outputs.repository }}
@@ -216,6 +217,14 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.T3BOT_RELEASE_TOKEN || github.token }}
         run: |
+          retry() {
+            local attempt=1
+            until "$@"; do
+              if (( attempt >= 3 )); then return 1; fi
+              sleep $((attempt * 5))
+              attempt=$((attempt + 1))
+            done
+          }
           tag="v$VERSION"
           feed=latest
           flags=(--latest)
@@ -227,16 +236,23 @@ jobs:
           fi
           shopt -s nullglob
           files=(*.AppImage *.deb *.exe *.blockmap "$feed.yml" "$feed-linux.yml" t3-*.tar.gz t3-*.zip SHA256SUMS)
-          if [[ "$CHANNEL" != nightly ]] || ! gh release view "$tag" --json isDraft --jq '.isDraft' | grep -qx false; then
-            gh release create "$tag" "${files[@]}" "${target[@]}" "${flags[@]}" \
-              --title "T3-Bots-and-CUA $VERSION" --notes "Built from $GITHUB_REPOSITORY@$RELEASE_REF."
+          if [[ "$CHANNEL" != nightly ]] || ! gh release view "$tag" --json isDraft --jq '.isDraft' 2>/dev/null | grep -qx false; then
+            publish_release() {
+              if gh release view "$tag" >/dev/null 2>&1; then
+                gh release upload "$tag" "${files[@]}" --clobber
+              else
+                gh release create "$tag" "${files[@]}" "${target[@]}" "${flags[@]}" \
+                  --title "T3-Bots-and-CUA $VERSION" --notes "Built from $GITHUB_REPOSITORY@$RELEASE_REF."
+              fi
+            }
+            retry publish_release
           fi
           if [[ "$CHANNEL" == nightly ]]; then
             published=$(gh release list --exclude-drafts --limit 100 --json tagName --jq '.[].tagName')
             latest=$(printf '%s\n' "$tag" "$published" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+$' | sort -V | tail -1)
-            gh api "repos/$GH_REPO/releases/tags/$latest" --jq '{tag_name, name, body}' > nightly.json
+            retry gh api "repos/$GH_REPO/releases/tags/$latest" --jq '{tag_name, name, body}' > nightly.json
             gh release view update-feed >/dev/null 2>&1 ||
-              gh release create update-feed --prerelease --latest=false --title "Update feed" \
+              retry gh release create update-feed --prerelease --latest=false --title "Update feed" \
                 --notes "The desktop updater reads nightly.json from this release."
-            gh release upload update-feed nightly.json --clobber
+            retry gh release upload update-feed nightly.json --clobber
           fi
