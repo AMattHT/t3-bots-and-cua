@@ -9,7 +9,7 @@
   "fork": {
     "name": "T3-Bots-and-CUA",
     "version": "0.1.0",
-    "releaseRepository": "",
+    "releaseRepository": "AMattHT/t3-bots-and-cua",
     "defaultChannel": "nightly"
   }
 }
