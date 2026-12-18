@@ -40,6 +40,10 @@ jobs:
             !/.repos/
           sparse-checkout-cone-mode: false
       - uses: ./.github/actions/setup-ci-deps
+      - name: Install Chromium headless shell for browser tests
+        run: |
+          node apps/web/node_modules/playwright/cli.js install --only-shell chromium
+          sudo node apps/web/node_modules/playwright/cli.js install-deps chromium
       - name: Resolve published nightly
         id: nightly
         if: inputs.upstream_tag == ''

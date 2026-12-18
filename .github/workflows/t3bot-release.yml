@@ -47,6 +47,10 @@ jobs:
             !/.repos/
           sparse-checkout-cone-mode: false
       - uses: ./.github/actions/setup-ci-deps
+      - name: Install Chromium headless shell for browser tests
+        run: |
+          node apps/web/node_modules/playwright/cli.js install --only-shell chromium
+          sudo node apps/web/node_modules/playwright/cli.js install-deps chromium
       # The upstream downgrade fixtures compare against the checked-in server version.
       - run: node scripts/t3bot/verify-fork.ts
       - name: Prepare fork manifests
