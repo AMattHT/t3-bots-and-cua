@@ -1,0 +1,66 @@
+#!/usr/bin/env node
+
+import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { Command } from "effect/cli";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+
+const tests = [
+  "packages/shared/src/forkIdentity.test.ts",
+  "packages/shared/src/cliRelease.test.ts",
+  "apps/desktop/src/app/DesktopStartupRecovery.test.ts",
+  "apps/desktop/src/updates/DesktopUpdates.test.ts",
+  "apps/desktop/src/updates/githubUpdateFeed.test.ts",
+  "apps/server/src/cli/update.test.ts",
+  "apps/server/src/cloud/selfUpdate.test.ts",
+  "apps/server/src/cloud/pinnedRuntime.test.ts",
+  "scripts/t3bot/sync-upstream.test.ts",
+];
+
+const paths = [
+  "packages/shared/src/forkIdentity.ts",
+  "packages/shared/src/forkIdentity.test.ts",
+  "packages/shared/src/cliRelease.ts",
+  "apps/desktop/src/app/DesktopStartupRecovery.ts",
+  "apps/desktop/src/updates/DesktopUpdates.ts",
+  "apps/desktop/src/updates/githubUpdateFeed.test.ts",
+  "apps/server/src/cli/update.ts",
+  "apps/server/src/cloud/pinnedRuntime.ts",
+  "scripts/build-desktop-artifact.ts",
+  "scripts/t3bot/",
+];
+
+class VerificationFailed extends Schema.TaggedError<VerificationFailed>()("VerificationFailed", {
+  stage: Schema.String,
+  exitCode: Schema.Int,
+}) {}
+
+export const verifyFork = Effect.fn("T3Bot.verifyFork")(function* () {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  for (const args of [
+    ["run", "check", ...paths],
+    ["test", "run", ...tests],
+  ]) {
+    const exitCode = yield* spawner.exitCode(
+      ChildProcess.make("vp", args, {
+        stdout: "inherit",
+        stderr: "inherit",
+        // The upstream CLI fixtures assert the default GitHub URL.
+        env: { T3BOT_RELEASE_REPOSITORY: "pingdotgg/t3code" },
+        extendEnv: true,
+      }),
+    );
+    if (exitCode !== 0)
+      return yield* new VerificationFailed({ stage: args.slice(0, 2).join(" "), exitCode });
+  }
+});
+
+if (import.meta.main) {
+  Command.run(
+    Command.make("verify-fork", {}, () => verifyFork()),
+    { version: "0.1.0" },
+  ).pipe(Effect.provide(NodeServices.layer), NodeRuntime.runMain);
+}

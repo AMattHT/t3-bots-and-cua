@@ -25,6 +25,7 @@ import {
   parseChecksums,
 } from "@t3tools/shared/cliRelease";
 
+import { resolveReleaseRepository } from "@t3tools/shared/forkIdentity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 
@@ -566,8 +567,15 @@ export const isUnpublishedRelease = (error: unknown): error is PinnedRuntimeInst
       error.cause.response?.status === 404));
 
 const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(function* (
-  input: PinnedRuntimeInstallInput,
+  request: PinnedRuntimeInstallInput,
 ) {
+  const env = yield* HostProcess.Environment;
+  const input =
+    request.releaseBaseUrl === undefined &&
+    !request.githubToken &&
+    resolveReleaseRepository(env).isFork
+      ? { ...request, githubToken: env.GH_TOKEN?.trim() || env.GITHUB_TOKEN?.trim() || undefined }
+      : request;
   const { fs } = input;
   const paths = pinnedRuntimePaths(input.path, input.baseDir, input.version, input.platform);
   const [versionDirExists, entryExists, sentinel] = yield* Effect.all([

@@ -36,6 +36,8 @@ on:
       AZURE_TRUSTED_SIGNING_PUBLISHER_NAME:
         required: false
     inputs:
+      fork_repository:
+        type: string
       label:
         required: true
         type: string
@@ -148,7 +150,7 @@ jobs:
           echo "::error::untrusted_bundle cannot be combined with launch_check or cli_archive, which run the bundle."
           exit 1
 
-      # This repository is public, so Git needs no credentials. checkout's
+      # Keep credentials scoped to the fetch. checkout's
       # credential cleanup runs submodule foreach even with submodules disabled,
       # which fails on the orphaned gitlinks in our vendored .repos tree.
       # checkout.workers=0 writes the files on every core. Alternating both ways
@@ -158,12 +160,13 @@ jobs:
         shell: bash
         env:
           CHECKOUT_REF: ${{ inputs.ref }}
+          GH_TOKEN: ${{ github.token }}
           GIT_TERMINAL_PROMPT: "0"
         run: |
           set -euo pipefail
           git init .
           git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
-          git fetch --no-tags --depth=1 origin "$CHECKOUT_REF"
+          git -c credential.helper='!gh auth git-credential' fetch --no-tags --depth=1 origin "$CHECKOUT_REF"
           git sparse-checkout set --no-cone '/*' '!/.repos/'
           git -c checkout.workers=0 checkout --detach FETCH_HEAD
 
@@ -268,6 +271,11 @@ jobs:
           tracing_token="$(sed -n 's/^T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN=//p' "$config_path")"
           echo "::add-mask::$tracing_token"
           cat "$config_path" >> "$GITHUB_ENV"
+
+      - if: inputs.fork_repository != ''
+        env:
+          REPOSITORY: ${{ inputs.fork_repository }}
+        run: jq '.fork.releaseRepository = env.REPOSITORY' t3bot.json > fork.json && mv fork.json t3bot.json
 
       - name: Align package versions to release version
         run: node scripts/update-release-package-versions.ts "${{ inputs.version }}"

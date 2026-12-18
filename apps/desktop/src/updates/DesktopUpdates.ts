@@ -9,6 +9,11 @@ import {
   type DesktopUpdateCheckResult,
   type DesktopUpdateState,
 } from "@t3tools/contracts";
+import {
+  isTrustedReleaseFeed,
+  resolveReleaseRepository,
+  shouldUsePrivateReleaseFeed,
+} from "@t3tools/shared/forkIdentity";
 import { errorTag } from "@t3tools/shared/observability";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -500,10 +505,9 @@ export const make = Effect.gen(function* () {
           )
       : false;
 
-  const officialFeed = Option.exists(
-    appUpdateYmlConfig,
-    (feed) => feed.provider === "github" && feed.owner === "pingdotgg" && feed.repo === "t3code",
-  );
+  const env = yield* HostProcess.Environment;
+  const officialFeed = Option.exists(appUpdateYmlConfig, (feed) => isTrustedReleaseFeed(feed, env));
+  const { isFork, owner, repo } = resolveReleaseRepository(env);
   // AUR also unpacks AppImages. Leave system-owned copies to their package manager.
   const userId = yield* HostProcess.UserId;
   const manualInstall =
@@ -1556,6 +1560,8 @@ export const make = Effect.gen(function* () {
           provider: "generic",
           url: policy.feedUrl,
         } as ElectronUpdater.ElectronUpdaterFeedUrl);
+      } else if (officialFeed && isFork && shouldUsePrivateReleaseFeed(env)) {
+        yield* electronUpdater.setFeedURL({ provider: "github", owner, repo, private: true });
       }
 
       const settings = yield* desktopSettings.get;

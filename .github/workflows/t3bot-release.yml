@@ -1,0 +1,183 @@
+name: T3Bot release
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        type: choice
+        description: Release channel
+        required: true
+        default: nightly
+        options: [nightly, stable]
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: t3bot-release
+  cancel-in-progress: false
+
+jobs:
+  bundle:
+    if: vars.T3BOT_RELEASE_ENABLED == 'true' && github.repository != 'pingdotgg/t3code' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      repository: ${{ steps.release.outputs.repository }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+      - uses: ./.github/actions/setup-ci-deps
+      # The upstream downgrade fixtures compare against the checked-in server version.
+      - run: node scripts/t3bot/verify-fork.ts
+      - name: Prepare fork manifests
+        id: release
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          T3BOT_RELEASE_REPOSITORY: ${{ vars.T3BOT_RELEASE_REPOSITORY }}
+        run: |
+          repository=${T3BOT_RELEASE_REPOSITORY:-$(jq -r .fork.releaseRepository t3bot.json)}
+          export T3BOT_RELEASE_REPOSITORY=${repository:-$GITHUB_REPOSITORY}
+          node --input-type=module <<'NODE' >> "$GITHUB_OUTPUT"
+          import { formatForkNightlyVersion, resolveReleaseRepository } from "./packages/shared/src/forkIdentity.ts";
+          import metadata from "./t3bot.json" with { type: "json" };
+          const { fork } = metadata;
+          const { fullName } = resolveReleaseRepository();
+          if (fullName !== process.env.T3BOT_RELEASE_REPOSITORY || fullName.toLowerCase() === "pingdotgg/t3code") {
+            throw new Error("Invalid fork release repository");
+          }
+          if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(fork.version)) throw new Error("Invalid fork version");
+          const date = new Date().toISOString().slice(0, 10).replaceAll("-", "");
+          const version = process.env.CHANNEL === "nightly"
+            ? formatForkNightlyVersion(fork.version, date, Number(process.env.GITHUB_RUN_NUMBER))
+            : fork.version;
+          console.log(`version=${version}`);
+          console.log(`repository=${fullName}`);
+          NODE
+          jq '.fork.releaseRepository = env.T3BOT_RELEASE_REPOSITORY' t3bot.json > fork.json
+          mv fork.json t3bot.json
+      - run: node scripts/update-release-package-versions.ts "${{ steps.release.outputs.version }}"
+      - name: Build server, web client and Electron main
+        run: |
+          vp run build:desktop:bundle
+          client=apps/server/dist/client
+          if [[ -f "$client/.vite/manifest.json" ]]; then
+            cp "$client/.vite/manifest.json" "$client/vite-manifest.release.json"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: js-bundle
+          path: |
+            apps/server/dist
+            apps/desktop/dist-electron
+          if-no-files-found: error
+          retention-days: 1
+
+  package:
+    needs: bundle
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Linux x64
+            platform: linux
+            target: AppImage
+            rust: x86_64-unknown-linux-gnu
+            resource: linux-x64
+            verify: ""
+          - label: Windows x64
+            platform: win
+            target: nsis
+            rust: x86_64-pc-windows-msvc
+            resource: win32-x64
+            verify: windows-2025
+    uses: ./.github/workflows/release-desktop.yml
+    with:
+      fork_repository: ${{ needs.bundle.outputs.repository }}
+      version: ${{ needs.bundle.outputs.version }}
+      ref: ${{ github.sha }}
+      release_channel: ${{ inputs.channel }}
+      label: ${{ matrix.label }}
+      runner: ubuntu-24.04
+      verify_runner: ${{ matrix.verify }}
+      platform: ${{ matrix.platform }}
+      target: ${{ matrix.target }}
+      arch: x64
+      rust_target: ${{ matrix.rust }}
+      resource_key: ${{ matrix.resource }}
+      cli_archive: true
+      relay_client_tracing: false
+      clerk_publishable_key: ""
+      clerk_jwt_template: ""
+      clerk_cli_oauth_client_id: ""
+      relay_url: ""
+
+  publish:
+    needs: [bundle, package]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_REPO: ${{ needs.bundle.outputs.repository }}
+      VERSION: ${{ needs.bundle.outputs.version }}
+      CHANNEL: ${{ inputs.channel }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: assets
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: cli-*
+          merge-multiple: true
+          path: assets
+      - name: Validate manifests and checksum final archives
+        working-directory: assets
+        run: |
+          feed=latest
+          if [[ "$CHANNEL" == nightly ]]; then feed=nightly; fi
+          mv "$feed-win-x64.yml" "$feed.yml"
+          for manifest in "$feed.yml" "$feed-linux.yml"; do
+            grep -Fx "version: $VERSION" "$manifest"
+          done
+          test -s ./*.AppImage
+          test -s ./*.exe
+          sha256sum "t3-$VERSION-linux-x64.tar.gz" "t3-$VERSION-win32-x64.zip" > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: Publish release and refresh nightly pointer
+        working-directory: assets
+        env:
+          GH_TOKEN: ${{ secrets.T3BOT_RELEASE_TOKEN || github.token }}
+        run: |
+          tag="v$VERSION"
+          feed=latest
+          flags=(--latest)
+          target=()
+          if [[ "$GH_REPO" == "$GITHUB_REPOSITORY" ]]; then target=(--target "$GITHUB_SHA"); fi
+          if [[ "$CHANNEL" == nightly ]]; then
+            feed=nightly
+            flags=(--prerelease --latest=false)
+          fi
+          shopt -s nullglob
+          files=(*.AppImage *.deb *.exe *.blockmap "$feed.yml" "$feed-linux.yml" t3-*.tar.gz t3-*.zip SHA256SUMS)
+          if [[ "$CHANNEL" != nightly ]] || ! gh release view "$tag" --json isDraft --jq '.isDraft' | grep -qx false; then
+            gh release create "$tag" "${files[@]}" "${target[@]}" "${flags[@]}" \
+              --title "T3-Bots-and-CUA $VERSION" --notes "Built from $GITHUB_REPOSITORY@$GITHUB_SHA."
+          fi
+          if [[ "$CHANNEL" == nightly ]]; then
+            published=$(gh release list --exclude-drafts --limit 100 --json tagName --jq '.[].tagName')
+            latest=$(printf '%s\n' "$tag" "$published" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+$' | sort -V | tail -1)
+            gh api "repos/$GH_REPO/releases/tags/$latest" --jq '{tag_name, name, body}' > nightly.json
+            gh release view update-feed >/dev/null 2>&1 ||
+              gh release create update-feed --prerelease --latest=false --title "Update feed" \
+                --notes "The desktop updater reads nightly.json from this release."
+            gh release upload update-feed nightly.json --clobber
+          fi

@@ -1,0 +1,15 @@
+{
+  "upstream": {
+    "repository": "pingdotgg/t3code",
+    "branch": "main",
+    "tag": "v0.1.17-nightly.20261218.6418",
+    "commit": "22832409ffc6daf459c00cf18f931fe00179d332",
+    "syncedAt": "2026-12-18"
+  },
+  "fork": {
+    "name": "T3-Bots-and-CUA",
+    "version": "0.1.0",
+    "releaseRepository": "",
+    "defaultChannel": "nightly"
+  }
+}

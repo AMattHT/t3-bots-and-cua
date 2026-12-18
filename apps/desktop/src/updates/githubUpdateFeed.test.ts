@@ -1,6 +1,7 @@
 import * as NodeModule from "node:module";
 
 import { GitHubProvider } from "electron-updater/out/providers/GitHubProvider.js";
+import { PrivateGitHubProvider } from "electron-updater/out/providers/PrivateGitHubProvider.js";
 import { describe, expect, it } from "vite-plus/test";
 
 type ProviderArgs = ConstructorParameters<typeof GitHubProvider>;
@@ -104,4 +105,30 @@ describe("GitHubProvider nightly lookup", () => {
       timeout,
     );
   });
+});
+
+it("loads the private nightly manifest even when update-feed is the newest prerelease", async () => {
+  const asset = "https://api.github.com/repos/org/fork/releases/assets/12";
+  const request = async ({ path }: { readonly path?: string }) => {
+    if (path === "/repos/org/fork/releases/assets/12") return "version: 0.1.0-nightly.20261218.1";
+    return JSON.stringify([
+      { tag_name: "update-feed", prerelease: true, assets: [] },
+      {
+        tag_name: "v0.1.0-nightly.20261218.1",
+        prerelease: true,
+        assets: [{ name: "nightly.yml", url: asset }],
+      },
+    ]);
+  };
+  const provider = new PrivateGitHubProvider(
+    { provider: "github", owner: "org", repo: "fork" },
+    { allowPrerelease: true, channel: "nightly" } as ProviderArgs[1],
+    "test-token",
+    {
+      isUseMultipleRangeRequest: false,
+      platform: "win32",
+      executor: { request },
+    } as ProviderArgs[2],
+  );
+  expect((await provider.getLatestVersion()).version).toBe("0.1.0-nightly.20261218.1");
 });
