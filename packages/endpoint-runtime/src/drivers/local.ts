@@ -1,4 +1,5 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import type { DesktopBackend } from "@t3tools/t3-cua/backend";
 import type { Endpoint, EndpointShell } from "@t3tools/t3bot-contracts/endpoint";
 import * as Effect from "effect/Effect";
 import { nativeCua } from "./nativeCua.ts";
@@ -11,7 +12,9 @@ import {
   type Execution,
 } from "./types.ts";
 
-export const LocalEndpointDriver = Effect.gen(function* () {
+export const makeLocalEndpointDriver = Effect.fn("LocalEndpointDriver.make")(function* (
+  override?: DesktopBackend,
+) {
   const runner = yield* processRunner;
   const platform = yield* HostProcess.Platform;
   const arch = yield* HostProcess.Architecture;
@@ -30,7 +33,7 @@ export const LocalEndpointDriver = Effect.gen(function* () {
     const { file, args } = shellCommand(os, shell, request.command);
     return yield* runner.run(file, args, output, request.cwd ?? endpoint.policy.defaultCwd);
   }, boundedExecution);
-  const { openCuaAdapter, capabilities } = nativeCua(execute, os);
+  const { openCuaAdapter, capabilities, desktop } = nativeCua(execute, os, override);
   const probe = Effect.fn("LocalEndpointDriver.probe")(function* (endpoint: Endpoint) {
     const candidates: EndpointShell[] =
       os === "windows" ? ["cmd", "powershell", "pwsh"] : ["bash", "sh", "zsh", "pwsh"];
@@ -53,5 +56,7 @@ export const LocalEndpointDriver = Effect.gen(function* () {
       },
     } as const;
   });
-  return { execute, probe, openCuaAdapter } satisfies EndpointDriver;
+  const driver = { execute, probe, openCuaAdapter } satisfies EndpointDriver;
+  return { ...driver, desktop, os } as const;
 });
+export const LocalEndpointDriver = makeLocalEndpointDriver();

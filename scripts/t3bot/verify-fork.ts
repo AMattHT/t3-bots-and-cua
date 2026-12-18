@@ -9,6 +9,11 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 const tests = [
+  "apps/server/src/t3bot/t3bot.test.ts",
+  "apps/server/src/mcp/toolkits/t3bot/handlers.test.ts",
+  "apps/server/src/auth/RpcAuthorization.test.ts",
+  "packages/contracts/src/rpc.test.ts",
+  "apps/server/src/provider/AgentContextBudget.test.ts",
   "packages/t3bot-contracts/src/contracts.test.ts",
   "packages/t3-cua/src/t3cua.test.ts",
   "packages/endpoint-runtime/src/endpointRuntime.test.ts",
@@ -24,6 +29,19 @@ const tests = [
 ];
 
 const paths = [
+  "apps/server/src/t3bot/",
+  "apps/server/src/mcp/toolkits/t3bot/",
+  "apps/server/src/auth/RpcAuthorization.ts",
+  "apps/server/src/mcp/McpHttpServer.ts",
+  "apps/server/src/observability/RpcInstrumentation.ts",
+  "apps/server/src/provider/AgentContextBudget.test.ts",
+  "apps/server/src/server.ts",
+  "apps/server/src/ws.ts",
+  "packages/contracts/src/t3botRpc.ts",
+  "packages/contracts/src/t3botPermissions.ts",
+  "packages/contracts/src/rpc.ts",
+  "packages/contracts/src/clientRpcPermissions.ts",
+  "packages/shared/src/t3McpToolPresentation.ts",
   "packages/t3bot-contracts/",
   "packages/t3-cua/",
   "packages/endpoint-runtime/",

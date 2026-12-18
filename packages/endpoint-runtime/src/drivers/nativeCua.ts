@@ -1,4 +1,9 @@
-import { CuaError, nativeBackend, type NativeCommand } from "@t3tools/t3-cua/backend";
+import {
+  CuaError,
+  nativeBackend,
+  type DesktopBackend,
+  type NativeCommand,
+} from "@t3tools/t3-cua/backend";
 import { CuaController } from "@t3tools/t3-cua/controller";
 import {
   EndpointCommandRunId,
@@ -9,13 +14,18 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import type { EndpointDriver } from "./types.ts";
 
-export function nativeCua(execute: EndpointDriver["execute"], localOs?: EndpointOs) {
-  const openCuaAdapter = Effect.fn("NativeCua.openCuaAdapter")(function* (endpoint: Endpoint) {
+export function nativeCua(
+  execute: EndpointDriver["execute"],
+  localOs?: EndpointOs,
+  override?: DesktopBackend,
+) {
+  function desktop(endpoint: Endpoint) {
+    if (override) return override;
     const os =
       localOs ??
       (endpoint.connection.transport === "ssh" ? endpoint.connection.remoteOs : undefined) ??
       endpoint.os;
-    const backend = nativeBackend(
+    return nativeBackend(
       os,
       Effect.fn("NativeCua.execute")(function* (input: NativeCommand) {
         let stdout = "";
@@ -35,7 +45,9 @@ export function nativeCua(execute: EndpointDriver["execute"], localOs?: Endpoint
         return stdout;
       }),
     );
-    const controller = new CuaController(backend, { endpointId: endpoint.id });
+  }
+  const openCuaAdapter = Effect.fn("NativeCua.openCuaAdapter")(function* (endpoint: Endpoint) {
+    const controller = new CuaController(desktop(endpoint), { endpointId: endpoint.id });
     yield* Effect.addFinalizer(() => controller.close());
     return controller;
   });
@@ -50,5 +62,5 @@ export function nativeCua(execute: EndpointDriver["execute"], localOs?: Endpoint
       ...(result.screenResolution ? { screenResolution: result.screenResolution } : {}),
     };
   }, Effect.scoped);
-  return { openCuaAdapter, capabilities };
+  return { openCuaAdapter, capabilities, desktop };
 }

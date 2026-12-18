@@ -24,6 +24,7 @@
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
+    "@t3tools/t3bot-contracts": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

@@ -13,10 +13,15 @@ import {
 } from "@t3tools/t3bot-contracts/endpoint";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
+import { createEndpointAgentServer } from "./agentServer.ts";
+import { demoBackend } from "@t3tools/t3-cua/demoAdapter";
 import * as Runtime from "./EndpointRuntime.ts";
 import { LinkedEnvironmentTransport, TrustedAgents, sshArguments } from "./drivers.ts";
 import { OutputBuffer, redactingSink } from "./outputBuffer.ts";
@@ -394,4 +399,121 @@ it.effect("routes linked operations through the configured peer and resizes the 
       });
     }).pipe(Effect.provide(live), Effect.provideService(LinkedEnvironmentTransport, transport));
   }),
+);
+
+it.live(
+  "serves authenticated loopback commands, cancellation and an interactive demo desktop",
+  () =>
+    Effect.gen(function* () {
+      const token = "loopback-integration-test-token";
+      expect(yield* Effect.flip(createEndpointAgentServer({ token: "", port: 0 }))).toMatchObject({
+        stage: "agent-credential",
+      });
+      expect(
+        yield* Effect.flip(createEndpointAgentServer({ token, host: "0.0.0.0", port: 0 })),
+      ).toMatchObject({ stage: "agent-tls-required" });
+      const { host, port } = yield* createEndpointAgentServer({
+        token,
+        port: 0,
+        desktop: demoBackend(),
+      });
+      expect(host).toBe("127.0.0.1");
+      const baseUrl = "http://" + host + ":" + port;
+      const remote = decode({
+        ...endpoint,
+        connection: { transport: "remote-agent", baseUrl, authTokenEnvVar: "TEST_AGENT" },
+      });
+      const status = (path: string, auth: string, body?: string) => {
+        const req =
+          body === undefined
+            ? HttpClientRequest.get(baseUrl + path)
+            : HttpClientRequest.post(baseUrl + path).pipe(
+                HttpClientRequest.bodyText(body, "application/json"),
+              );
+        return req.pipe(
+          HttpClientRequest.setHeader("Authorization", "Bearer " + auth),
+          HttpClient.execute,
+          Effect.map((r) => r.status),
+        );
+      };
+      expect(yield* status("/health", "wrong")).toBe(401);
+      expect(yield* status("/v1/exec", "wrong", "{}")).toBe(401);
+      expect(yield* status("/v1/exec", token, "{}")).toBe(400);
+      expect(yield* status("/v1/cua/probe", token, '{"action":{"type":"click","x":1,"y":1}}')).toBe(
+        404,
+      );
+      yield* Effect.gen(function* () {
+        const runtime = yield* Runtime.EndpointRuntime;
+        const probe = yield* runtime.probe(remote);
+        expect(probe).toMatchObject({
+          health: { status: "online" },
+          capabilities: { terminal: true, cuaAvailable: true, cuaBackend: "remote-agent" },
+        });
+        const interactive = { ...remote, ...probe };
+        const run = yield* runtime.execute(interactive, request("echo hello"));
+        expect(run).toMatchObject({
+          status: "completed",
+          exitCode: 0,
+          outputTail: expect.stringContaining("hello"),
+        });
+        const command =
+          "node -e \"const s=require('node:net').createServer().listen(0,'127.0.0.1',()=>console.log(s.address().port))\"";
+        const ready = yield* Deferred.make<EndpointExecChunk>();
+        const pending = yield* runtime
+          .execute(interactive, request(command), {
+            onChunk: (chunk) => Deferred.doneUnsafe(ready, Effect.succeed(chunk)),
+          })
+          .pipe(Effect.forkChild);
+        const { runId, data } = yield* Deferred.await(ready);
+        expect(Number(data.trim())).toBeGreaterThan(0);
+        const path = "/v1/exec/" + runId + "/cancel";
+        expect(yield* status(path, "wrong", "{}")).toBe(401);
+        expect(yield* status(path, token, "{}")).toBe(204);
+        expect((yield* Fiber.join(pending)).exitCode).toBe(130);
+        const net = yield* Net.NetService;
+        expect(yield* net.isPortAvailableOnLoopback(Number(data.trim()))).toBe(true);
+        const started = yield* Deferred.make<EndpointCommandRunId>();
+        const interrupted = yield* runtime
+          .execute(interactive, request(command), {
+            onChunk: (chunk) => Deferred.doneUnsafe(started, Effect.succeed(chunk.runId)),
+          })
+          .pipe(Effect.forkChild);
+        expect(yield* runtime.cancelRun(yield* Deferred.await(started))).toBe(true);
+        expect((yield* Fiber.join(interrupted)).status).toBe("cancelled");
+        const adapter = yield* runtime.openCuaAdapter(interactive);
+        expect(yield* adapter.probe()).toMatchObject({
+          available: true,
+          screenResolution: { width: 1280, height: 720 },
+        });
+        const safetyPolicy = {
+          mode: "act" as const,
+          askBeforeEveryAction: false,
+          askBeforeRiskySteps: true,
+          pauseOnUserInput: true,
+          appNotes: {},
+        };
+        yield* adapter.begin({ goal: "Look", mode: "act", safetyPolicy });
+        expect(yield* adapter.observe()).toMatchObject({
+          activeApp: "Mail",
+          screenshotMimeType: "image/png",
+        });
+        expect(yield* adapter.act({ type: "focus_app", app: "Notes" })).toMatchObject({
+          outcome: "ran",
+          activeApp: "Notes",
+        });
+        yield* adapter.stop();
+        yield* adapter.begin({
+          goal: "Private",
+          mode: "act",
+          safetyPolicy: { ...safetyPolicy, privateModeApp: "Notes" },
+        });
+        const privateStep = yield* adapter.observe();
+        expect(privateStep.activeApp).toBe("Notes");
+        expect(privateStep.screenshotBase64).toBeUndefined();
+      }).pipe(
+        Effect.provide(Runtime.layer),
+        Effect.provideService(TrustedAgents, new Map([[baseUrl, "TEST_AGENT"]])),
+        Effect.provideService(HostProcess.Environment, { TEST_AGENT: token }),
+      );
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, Net.layer, FetchHttpClient.layer))),
 );
