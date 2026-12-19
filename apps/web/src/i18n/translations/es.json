@@ -3153,6 +3153,7 @@
     ]
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' supera el límite de adjuntos de ", ["size"], "."],
+  "b4761d662bed1fc9": "No se puede bifurcar desde la última respuesta.",
   "7a852a806bf97a90": "No se pudo llegar a ese entorno a través de T3 Connect con esta cuenta.",
   "2cab5cc58b8bf952": "No se han comprobado las versiones de las herramientas del dispositivo.",
   "faf9a54c3da0cfa0": "Device hub",
@@ -7950,6 +7951,7 @@
   "58be89b53188dea6": "Esto borra de forma permanente el historial de conversación de este hilo.",
   "2713f967f437f01d": "No se pudo eliminar el hilo",
   "2a75a0477e58f02c": ["Proyectos: ", ["projects"]],
+  "055d31a92a3431ab": [["projects"], " · ", ["environments"]],
   "985e9f1dac7c604e": "Buscar proyectos",
   "c5411f9b4e5753a8": "Buscar proyectos...",
   "a39800db88f2d5c6": ["Ajustes del proyecto ", ["project"]],
@@ -10091,7 +10093,6 @@
   "1b701d046029f013": "No se puede abrir el archivo en el navegador",
   "e302f2ff8b95e12b": "No se pudo copiar la ruta relativa",
   "62464c2e857ca14f": "No se pudo copiar la ruta completa",
-  "b0f0eb1ac68d5dc8": "La API del portapapeles no está disponible.",
   "c0da2587fc795ced": "Vista previa del contenido",
   "ca22903258f8a238": "Abrir en el navegador integrado",
   "46377bad527326ed": "Descargar",
@@ -11616,6 +11617,7 @@
   "9b9e4718603d7ee4": "Cambiar el modelo de respuesta de este hilo",
   "7622fc5f36567f48": "Hacer una pregunta aparte en un chat lateral nuevo",
   "fc03ea4f0b8998b7": "Igual que /side",
+  "18617c48ad63b6fb": "Bifurcar desde la última respuesta",
   "cdba0f49a3696806": "Iniciar una sesión nueva; los mensajes anteriores siguen visibles",
   "5b64e8bec77304dd": "Ejecutar comando del proveedor",
   "e9be2b28ba668425": ["Skill de ", ["scope"]],
@@ -22647,6 +22649,7 @@
       }
     ]
   ],
+  "6595ad358d877e28": "Filtrar entornos",
   "05df841368f3c7ec": "Algunos entornos no pudieron informar del uso",
   "d66fb5526257009b": "Escaneando…",
   "9e0cde6ba449c59f": "Listo",

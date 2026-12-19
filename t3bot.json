@@ -2,9 +2,9 @@
   "upstream": {
     "repository": "pingdotgg/t3code",
     "branch": "main",
-    "tag": "v0.1.17-nightly.20261218.6418",
-    "commit": "22832409ffc6daf459c00cf18f931fe00179d332",
-    "syncedAt": "2026-12-18"
+    "tag": "v0.1.17-nightly.20261219.6451",
+    "commit": "7d83e0cad934e53da313b1e4e410695d9706669d",
+    "syncedAt": "2026-12-19"
   },
   "fork": {
     "name": "T3-Bots-and-CUA",
